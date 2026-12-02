@@ -3,7 +3,7 @@
   "version": 1,
   "newProjectRoot": "projects",
   "projects": {
-    "portal-ui-tests": {
+    "AuScope-Portal-UITests": {
       "projectType": "application",
       "schematics": {},
       "root": "",
@@ -13,7 +13,7 @@
         "build": {
           "builder": "@angular-devkit/build-angular:application",
           "options": {
-            "outputPath": "dist/portal-ui-tests",
+            "outputPath": "dist/AuScope-Portal-UITests",
             "index": "src/index.html",
             "browser": "src/main.ts",
             "polyfills": [
@@ -59,10 +59,10 @@
           "builder": "@angular-devkit/build-angular:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "portal-ui-tests:build:production"
+              "buildTarget": "AuScope-Portal-UITests:build:production"
             },
             "development": {
-              "buildTarget": "portal-ui-tests:build:development"
+              "buildTarget": "AuScope-Portal-UITests:build:development"
             }
           },
           "defaultConfiguration": "development"

@@ -1,5 +1,5 @@
 {
-  "name": "portal-ui-tests",
+  "name": "AuScope-Portal-UITests",
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
@@ -31,7 +31,7 @@
     "@angular/compiler-cli": "^19.0.0",
     "@playwright/test": "^1.60.0",
     "@types/jasmine": "~5.1.0",
-    "@types/node": "^25.9.3",
+    "@types/node": "^25.9.9",
     "jasmine-core": "~5.4.0",
     "karma": "~6.4.0",
     "karma-chrome-launcher": "~3.2.0",

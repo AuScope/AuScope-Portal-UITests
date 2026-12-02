@@ -332,23 +332,15 @@
     "group": "ASTER Mineral Maps"
   },
   {
-    "name": "AUS5 - Remanent Anomalies",
-    "group": "Magnetics"
-  },
-  {
-    "name": "AUS5 - AutoSearch Anomalies",
-    "group": "Magnetics"
-  },
-  {
-    "name": "AUS5 - Total Magnetic Intensity",
-    "group": "Magnetics"
-  },
-  {
-    "name": "EMAG2 - Remanent Anomalies",
-    "group": "Magnetics"
-  },
-  {
     "name": "EMAG2 - Total Magnetic Intensity",
+    "group": "Magnetics"
+  },
+  {
+    "name": "Remanent Anomalies",
+    "group": "Magnetics"
+  },
+  {
+    "name": "AutoSearch Anomalies",
     "group": "Magnetics"
   },
   {
@@ -888,7 +880,11 @@
     "group": "Indigenous Data"
   },
   {
-    "name": "Depth of Regolith - Soil and Landscape Grid National Soil Attribute Maps",
+    "name": "Native Title Determinations - National Native Title Register",
+    "group": "Indigenous Data"
+  },
+  {
+    "name": "Depth of Regolith - TERN Soil and Landscape Grid National Soil Attribute Maps",
     "group": "Regolith"
   },
   {
@@ -1004,10 +1000,6 @@
     "group": "Geological Maps"
   },
   {
-    "name": "SA Geochronology",
-    "group": "Geochronology"
-  },
-  {
     "name": "SA Field Observation Sites",
     "group": "Field Observations"
   },
@@ -1114,5 +1106,29 @@
   {
     "name": "Mine Waste - Geochemistry",
     "group": "Geochemistry"
+  },
+  {
+    "name": "MRT Document Index",
+    "group": "Reports"
+  },
+  {
+    "name": "Tas Statewide Map Index",
+    "group": "Geological Maps"
+  },
+  {
+    "name": "Tas 1:250000 Geology Map Index",
+    "group": "Geological Maps"
+  },
+  {
+    "name": "Tas 1:25000 Geology Map Index",
+    "group": "Geological Maps"
+  },
+  {
+    "name": "Tas 1:50000 and 1:63360 Geology Map Index",
+    "group": "Geological Maps"
+  },
+  {
+    "name": "Tas Published 3D Models",
+    "group": "Models"
   }
 ]

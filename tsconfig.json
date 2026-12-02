@@ -51,6 +51,7 @@
       "es2022",
       "dom"
     ],
-    "useDefineForClassFields": false
+    "useDefineForClassFields": false,
+    "types": ["node", "@playwright/test"]
   }
 }

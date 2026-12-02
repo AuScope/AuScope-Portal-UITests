@@ -173,4 +173,5 @@ projects: [
 | Output | Description |
 | :--- | :--- |
 | `layer-test-summary.md` | Markdown summary generated after every run showing total elapsed time, pass/fail/skip totals, and detailed failure/skip reasons. |
-
+| `./test-failures/*_FAILED.png` | Full-page screenshot captured at the exact moment a test fails. |
+| `./test-failures/*_DIFF_TARGET.png` | Pixelmatch diff overlay with a crosshair marking the exact coordinates clicked on the map canvas. |

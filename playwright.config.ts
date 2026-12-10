@@ -45,7 +45,7 @@ export default defineConfig({
         launchOptions: {
           args: [
             '--use-gl=angle',
-            '--use-angle=metal',
+            process.env.CI ? '--use-angle=swiftshader' : '--use-angle=metal',
             '--enable-webgl',
             '--ignore-gpu-blocklist'
           ],

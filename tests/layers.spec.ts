@@ -42,6 +42,28 @@ const NVCL_Boreholes = [
 test.describe('API-Driven Tests', () => {
   test.describe.configure({ mode: 'parallel' });
 
+  let sharedPage: Page;
+  let sharedBaselineBuffer: Buffer;
+
+  test.beforeAll(async ({ browser }, testInfo) => {
+    testInfo.setTimeout(90000);
+    sharedPage = await browser.newPage();
+    await sharedPage.goto(portalUrl);
+    await expect(sharedPage).toHaveTitle(/AuScope Discovery Portal/);
+
+    await sharedPage.getByTitle('Open active layers').click();
+    await sharedPage.getByRole('button', { name: 'Reset map view' }).click();
+    await sharedPage.waitForTimeout(4000);
+
+    const boxBaseline = await sharedPage.locator('.cesium-widget > canvas').boundingBox();
+    if (!boxBaseline) throw new Error('Unable to capture baseline screenshot.');
+    sharedBaselineBuffer = await sharedPage.screenshot({ clip: boxBaseline });
+  });
+
+  test.afterAll(async () => {
+    await sharedPage?.close();
+  });
+
   test.afterEach(async ({ page }, testInfo) => {
     const workerId = testInfo.workerIndex;
     const tempFiles = [
@@ -70,6 +92,21 @@ test.describe('API-Driven Tests', () => {
       }
 
       console.log(`[FAILURE ARTIFACT] Saved failure screenshot to: ${screenshotPath}`);
+    }
+    
+    // Inside test.afterEach, right BEFORE deleting tempFiles:
+    if (testInfo.status === 'passed') {
+      const workerImg1 = path.resolve(`img1-worker-${workerId}.png`);
+      // Save ~1 in every 8 passing tests (up to 40 images) for YOLO training variety
+      if (fs.existsSync(workerImg1)) {
+        const trainDir = path.resolve('auscope_dataset', 'images', 'train');
+        fs.mkdirSync(trainDir, { recursive: true });
+        const existingCount = fs.readdirSync(trainDir).length;
+        if (existingCount < 45 && Math.random() < 0.15) {
+          const safeName = testInfo.title.replace(/[^a-zA-Z0-9_-]+/g, '_');
+          fs.copyFileSync(workerImg1, path.join(trainDir, `${safeName}.png`));
+        }
+      }
     }
 
     // Remove temporary worker PNGs after both passing and failing tests

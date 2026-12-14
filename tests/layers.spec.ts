@@ -142,7 +142,8 @@ test.describe('API-Driven Tests', () => {
     let imgBuffer0;
     const boxBaseline = await page.locator('.cesium-widget > canvas').boundingBox();
     if (boxBaseline) {
-      imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+      //imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+      imgBuffer0 = await captureCesiumCanvas(page);
     }
     if (!imgBuffer0) {
       throw new Error('Unable to capture the baseline map screenshot.');
@@ -250,7 +251,8 @@ async function testSingleNvclBorehole(
 
   // Capture clean pre-filter baseline in case slider transition lags
   const preFilterBox = await page.locator('.cesium-widget > canvas').boundingBox();
-  const preFilterBuf = preFilterBox ? await page.screenshot({ clip: preFilterBox }) : undefined;
+  //const preFilterBuf = preFilterBox ? await page.screenshot({ clip: preFilterBox }) : undefined;
+  const preFilterBuf = await captureCesiumCanvas(page);
 
   await page.locator('#card-tab-content').first().locator('input[type="text"]').click();
   await page.locator('#card-tab-content').first().locator('input[type="text"]').fill(name);
@@ -268,7 +270,8 @@ async function testSingleNvclBorehole(
   let imgBuffer0: Buffer | undefined;
   const boxBaseline = await page.locator('.cesium-widget > canvas').boundingBox();
   if (boxBaseline) {
-    imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+    //imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+    imgBuffer0 = await captureCesiumCanvas(page);
   }
   if (!imgBuffer0) {
     throw new Error('Unable to capture baseline screenshot.');
@@ -297,7 +300,8 @@ async function testSingleNvclBorehole(
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1000);
 
-    const imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+    //const imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+    const imgBuffer1 = await captureCesiumCanvas(page);
     latestImg1 = PNG.sync.read(imgBuffer1);
     diff = new PNG({ width, height });
 
@@ -308,7 +312,8 @@ async function testSingleNvclBorehole(
   // Fallback against pre-filter screenshot if slider lagged
   if (numDiffPixels === 0 && preFilterBuf) {
     const preImg = PNG.sync.read(preFilterBuf);
-    const curBuf = await page.screenshot({ clip: boxFeatures });
+    //const curBuf = await page.screenshot({ clip: boxFeatures });
+    const curBuf = await captureCesiumCanvas(page);
     latestImg1 = PNG.sync.read(curBuf);
     if (preImg.width === latestImg1.width && preImg.height === latestImg1.height) {
       diff = new PNG({ width, height });
@@ -482,14 +487,16 @@ async function testSingleNvclBorehole(
     await page.getByRole('slider').fill('0');
     await page.waitForTimeout(600); // Settle opacity transition
 
-    const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer0 = await captureCesiumCanvas(page);
     const img0 = PNG.sync.read(imgBuffer0);
 
     // 2. Capture active layer feature frame
     await page.getByRole('slider').fill('100');
     await page.waitForTimeout(600); // Settle point visibility
 
-    const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     const diff = new PNG({ width: img0.width, height: img0.height });
 
@@ -659,7 +666,8 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         await page.getByRole('button', { name: 'Reset map view' }).click();
         await page.waitForTimeout(3000);
 
-        const resetBuf = await page.screenshot({ clip: canvasBox });
+        //const resetBuf = await page.screenshot({ clip: canvasBox });
+        const resetBuf = await captureCesiumCanvas(page);
         const resetImg = PNG.sync.read(resetBuf);
         const resetDiff = new PNG({ width: resetImg.width, height: resetImg.height });
         const billboardSeeds: Pixel[] = [];
@@ -868,7 +876,8 @@ async function captureLayerDiff(
   await opacitySlider.dispatchEvent('change');
   await page.waitForTimeout(800);
 
-  const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+  //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+  const imgBuffer0 = await captureCesiumCanvas(page);
   const img0 = PNG.sync.read(imgBuffer0);
 
   await opacitySlider.fill('100');
@@ -883,7 +892,8 @@ async function captureLayerDiff(
     await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => { });
     await page.waitForTimeout(250);
 
-    const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     diff = new PNG({ width: img0.width, height: img0.height });
 
@@ -908,7 +918,8 @@ async function captureLayerDiff(
   // Fallback for Cesium billboard/WFS layers that ignore the opacity slider after zooming:
   // detect bright feature blue OR violet/plum school billboard centers directly on img1
   if (candidateSeeds.length === 0) {
-    const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     for (let y = 80; y < img1.height - 45; y += 1) {
       for (let x = 45; x < img1.width - 45; x += 1) {
@@ -946,7 +957,8 @@ async function diffAgainstBaseline(
   await page.waitForTimeout(1000);
 
   const img0 = PNG.sync.read(baselineBuffer);
-  const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+  //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+  const imgBuffer1 = await captureCesiumCanvas(page);
   const img1 = PNG.sync.read(imgBuffer1);
 
   // If the Active Layers sidebar opened/resized and changed the canvas width,
@@ -1586,7 +1598,8 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 
     let boxBaseline = await page.locator('.cesium-widget > canvas').boundingBox();
     if (boxBaseline) {
-      imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+      //imgBuffer0 = await page.screenshot({ clip: boxBaseline });
+      imgBuffer0 = await captureCesiumCanvas(page);
     }
     if (!imgBuffer0) {
       throw new Error('Unable to capture baseline screenshot.');
@@ -1601,7 +1614,8 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 
     let boxFeatures = await page.locator('.cesium-widget > canvas').boundingBox();
     if (boxFeatures) {
-      imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+      //imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+      imgBuffer1 = await captureCesiumCanvas(page);
     }
     if (!imgBuffer1) {
       throw new Error('Unable to capture the map screenshot after applying the NVCL filter.');
@@ -1624,7 +1638,8 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
       await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => { });
       await page.waitForTimeout(1000);
       if (boxFeatures) {
-        const imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+        //const imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+        const imgBuffer1 = await captureCesiumCanvas(page);
         const img1 = PNG.sync.read(imgBuffer1);
         diff = new PNG({ width: img0.width, height: img0.height });
 
@@ -1791,14 +1806,16 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
     await page.getByRole('slider').fill('0');
     await page.waitForTimeout(600); // Settle opacity transition
 
-    const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer0 = await captureCesiumCanvas(page);
     const img0 = PNG.sync.read(imgBuffer0);
 
     // 2. Capture active layer feature frame
     await page.getByRole('slider').fill('100');
     await page.waitForTimeout(600); // Settle point visibility
 
-    const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+    const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     const diff = new PNG({ width: img0.width, height: img0.height });
 
@@ -1868,14 +1885,16 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
     await page.getByRole('slider').fill('0');
     await page.waitForTimeout(600); // Settle opacity transition
 
-    const closeUpImgBuffer0 = await page.screenshot({ clip: canvasBox });
+    //const closeUpImgBuffer0 = await page.screenshot({ clip: canvasBox });
+    const closeUpImgBuffer0 = await captureCesiumCanvas(page);
     const closeUpImg0 = PNG.sync.read(closeUpImgBuffer0);
 
     // 2. Reveal features to catch the target point location
     await page.getByRole('slider').fill('100');
     await page.waitForTimeout(600); // Settle point visibility
 
-    const closeUpImgBuffer1 = await page.screenshot({ clip: canvasBox });
+    //const closeUpImgBuffer1 = await page.screenshot({ clip: canvasBox });
+    const closeUpImgBuffer1 = await captureCesiumCanvas(page);
     const closeUpImg1 = PNG.sync.read(closeUpImgBuffer1);
     const closeUpDiff = new PNG({ width: closeUpImg0.width, height: closeUpImg0.height });
 

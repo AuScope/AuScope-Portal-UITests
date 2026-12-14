@@ -40,12 +40,12 @@ jobs:
           if [ -n "$TEST_FILTER" ]; then
             npx playwright test tests/layers.spec.ts \
               --project=chromium \
-              --workers=2 \
+              --workers=1 \
               -g "$TEST_FILTER"
           else
             npx playwright test tests/layers.spec.ts \
               --project=chromium \
-              --workers=2
+              --workers=1
           fi
 
       - name: Upload test results

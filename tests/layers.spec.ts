@@ -652,7 +652,15 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
 
       for (let z = 0; z < 2; z++) {
-        await page.mouse.wheel(0, -180);
+        await page.evaluate(({ x, y }) => {
+          const canvas = document.querySelector('.cesium-widget > canvas');
+          canvas?.dispatchEvent(new WheelEvent('wheel', {
+            deltaY: -180,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }));
+        }, { x: densestCluster.absoluteX, y: densestCluster.absoluteY });
         await page.waitForTimeout(300);
       }
       await page.waitForTimeout(1500);

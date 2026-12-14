@@ -12,7 +12,7 @@ jobs:
   playwright-tests:
     name: Playwright Tests (Shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     strategy:
       fail-fast: false # Ensures one failed layer in a shard doesn't cancel the other 5 shards

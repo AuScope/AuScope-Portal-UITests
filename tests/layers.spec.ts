@@ -57,7 +57,8 @@ test.describe('API-Driven Tests', () => {
 
     const boxBaseline = await sharedPage.locator('.cesium-widget > canvas').boundingBox();
     if (!boxBaseline) throw new Error('Unable to capture baseline screenshot.');
-    sharedBaselineBuffer = await sharedPage.screenshot({ clip: boxBaseline });
+    //sharedBaselineBuffer = await sharedPage.screenshot({ clip: boxBaseline });
+    sharedBaselineBuffer = await captureCesiumCanvas(sharedPage);
   });
 
   test.afterAll(async () => {
@@ -555,7 +556,8 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
     let imgBuffer1;
     const boxFeatures = await page.locator('.cesium-widget > canvas').boundingBox();
     if (boxFeatures) {
-      imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+      //imgBuffer1 = await page.screenshot({ clip: boxFeatures });
+      imgBuffer1 = await captureCesiumCanvas( page);
     }
     if (!imgBuffer1) {
       await page.waitForTimeout(1000);
@@ -1960,4 +1962,20 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
     await page.getByRole('button', { name: 'Close' }).click();
     await page.waitForTimeout(1 * 1000);
   }
+}
+
+async function captureCesiumCanvas(page: Page): Promise<Buffer> {
+  const dataUrl = await page.evaluate(() => {
+    return new Promise<string>((resolve, reject) => {
+      requestAnimationFrame(() => {
+        const canvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
+        if (!canvas) {
+          reject(new Error('Cesium canvas not found'));
+          return;
+        }
+        resolve(canvas.toDataURL('image/png'));
+      });
+    });
+  });
+  return Buffer.from(dataUrl.split(',')[1], 'base64');
 }

@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0, // 1 retry on CI prevents 3x 3-minute hangs on genuinely broken layers
+  retries: 0, // process.env.CI ? 1 : 0, // 1 retry on CI prevents 3x 3-minute hangs on genuinely broken layers
   workers: 3, // Already locked to 3 workers for both local and CI runs
   reporter: [
     ['list'],

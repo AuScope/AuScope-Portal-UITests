@@ -881,7 +881,7 @@ async function captureLayerDiff(
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => { });
 
   const opacitySlider = page.getByRole('slider').last();
-  await opacitySlider.fill('0');
+  await opacitySlider.fill('0', { force: true });
   await opacitySlider.dispatchEvent('input');
   await opacitySlider.dispatchEvent('change');
   await page.waitForTimeout(800);
@@ -890,7 +890,7 @@ async function captureLayerDiff(
   const imgBuffer0 = await captureCesiumCanvas(page);
   const img0 = PNG.sync.read(imgBuffer0);
 
-  await opacitySlider.fill('100');
+  await opacitySlider.fill('100', { force: true });
   await opacitySlider.dispatchEvent('input');
   await opacitySlider.dispatchEvent('change');
 

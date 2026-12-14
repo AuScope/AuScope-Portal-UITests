@@ -43,23 +43,40 @@ test.describe('API-Driven Tests', () => {
   test.describe.configure({ mode: 'parallel' });
 
   let sharedPage: Page;
-  let sharedBaselineBuffer: Buffer;
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(90000);
     sharedPage = await browser.newPage();
-    await sharedPage.goto(portalUrl);
+
+    // 1. Force preserveDrawingBuffer so canvas readbacks never return blank
+    await sharedPage.addInitScript(() => {
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type: string, attrs?: any) {
+        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+          attrs = { ...attrs, preserveDrawingBuffer: true };
+        }
+        return origGetContext.call(this, type, attrs);
+      } as any;
+    });
+
+    // 2. Throttle Cesium's 60fps render loop to ~5fps on CPU-only CI runners
+    if (process.env.CI) {
+      await sharedPage.addInitScript(() => {
+        const origRAF = window.requestAnimationFrame;
+        window.requestAnimationFrame = function (cb: FrameRequestCallback) {
+          return window.setTimeout(() => origRAF(cb), 200) as unknown as number;
+        };
+      });
+    }
+
+    await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' });
     await expect(sharedPage).toHaveTitle(/AuScope Discovery Portal/);
 
     await sharedPage.getByTitle('Open active layers').click();
     await sharedPage.getByRole('button', { name: 'Reset map view' }).click();
     await sharedPage.waitForTimeout(4000);
-
-    const boxBaseline = await sharedPage.locator('.cesium-widget > canvas').boundingBox();
-    if (!boxBaseline) throw new Error('Unable to capture baseline screenshot.');
-    //sharedBaselineBuffer = await sharedPage.screenshot({ clip: boxBaseline });
-    sharedBaselineBuffer = await captureCesiumCanvas(sharedPage);
   });
+
 
   test.afterAll(async () => {
     await sharedPage?.close();
@@ -1990,37 +2007,24 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 }
 
 async function captureCesiumCanvas(page: Page): Promise<Buffer> {
-  const { width, height, base64 } = await page.evaluate(() => {
+  const dataUrl = await page.evaluate(() => {
     const srcCanvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
-    if (!srcCanvas) {
-      throw new Error('Cesium canvas not found');
-    }
+    if (!srcCanvas) throw new Error('Cesium canvas not found');
 
-    const w = srcCanvas.width;
-    const h = srcCanvas.height;
+    // Downscale by 50% on CI to reduce SwiftShader pixel readback work by 4x
+    const scale = 0.5;
+    const w = Math.floor(srcCanvas.width * scale);
+    const h = Math.floor(srcCanvas.height * scale);
 
     const offscreen = document.createElement('canvas');
     offscreen.width = w;
     offscreen.height = h;
     const ctx = offscreen.getContext('2d');
-    if (!ctx) {
-      throw new Error('2D context unavailable');
-    }
-    ctx.drawImage(srcCanvas, 0, 0);
-
-    const imageData = ctx.getImageData(0, 0, w, h);
-    const bytes = new Uint8Array(imageData.data.buffer);
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[]);
-    }
-
-    return { width: w, height: h, base64: btoa(binary) };
+    if (!ctx) throw new Error('2D context unavailable');
+    ctx.drawImage(srcCanvas, 0, 0, w, h);
+    return offscreen.toDataURL('image/png');
   });
-
-  const png = new PNG({ width, height });
-  Buffer.from(base64, 'base64').copy(png.data);
-  return PNG.sync.write(png);
+  return Buffer.from(dataUrl.split(',')[1], 'base64');
 }
+
 

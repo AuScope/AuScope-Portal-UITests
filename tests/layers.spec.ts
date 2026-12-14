@@ -172,13 +172,15 @@ test.describe('API-Driven Tests', () => {
 
     await page.waitForTimeout(2 * 1000);
     if (isLayerOk) {
+      const freshBaselineBuffer = await captureCesiumCanvas(page);
+
       await page.locator('a').filter({ hasText: 'Add ' + layerName }).getByRole('button').first().click({ force: true });
       await page.waitForTimeout(1 * 1000);
 
       if (borehole) {
         await testSingleNvclBorehole(page, borehole);
       } else {
-        await checkForFeatures(page, imgBuffer0, testName);
+        await checkForFeatures(page, freshBaselineBuffer, testName);
       }
 
       // Re-open Active Layers sidebar if clicking the map collapsed it, then remove the layer

@@ -1990,12 +1990,37 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 }
 
 async function captureCesiumCanvas(page: Page): Promise<Buffer> {
-  const dataUrl = await page.evaluate(() => {
-    const canvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
-    if (!canvas) {
+  const { width, height, base64 } = await page.evaluate(() => {
+    const srcCanvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
+    if (!srcCanvas) {
       throw new Error('Cesium canvas not found');
     }
-    return canvas.toDataURL('image/png');
+
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = w;
+    offscreen.height = h;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) {
+      throw new Error('2D context unavailable');
+    }
+    ctx.drawImage(srcCanvas, 0, 0);
+
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const bytes = new Uint8Array(imageData.data.buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[]);
+    }
+
+    return { width: w, height: h, base64: btoa(binary) };
   });
-  return Buffer.from(dataUrl.split(',')[1], 'base64');
+
+  const png = new PNG({ width, height });
+  Buffer.from(base64, 'base64').copy(png.data);
+  return PNG.sync.write(png);
 }
+

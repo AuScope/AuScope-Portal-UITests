@@ -40,18 +40,24 @@ const NVCL_Boreholes = [
 
 
 test.describe('API-Driven Tests', () => {
+
   test.describe.configure({ mode: 'parallel' });
 
   let sharedPage: Page;
+
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(90000);
     sharedPage = await browser.newPage();
 
-    // 1. Force preserveDrawingBuffer so canvas readbacks never return blank
+    // 1. Force preserveDrawingBuffer before page load so WebGL readbacks never return blank
     await sharedPage.addInitScript(() => {
       const origGetContext = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (type: string, attrs?: any) {
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        type: string,
+        attrs?: any
+      ) {
         if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
           attrs = { ...attrs, preserveDrawingBuffer: true };
         }
@@ -82,7 +88,7 @@ test.describe('API-Driven Tests', () => {
     await sharedPage?.close();
   });
 
-  test.afterEach(async ({ page }, testInfo) => {
+  test.afterEach(async ({}, testInfo) => {
     const workerId = testInfo.workerIndex;
     const tempFiles = [
       path.resolve(`img0-worker-${workerId}.png`),
@@ -99,23 +105,31 @@ test.describe('API-Driven Tests', () => {
       const safeName = testInfo.title.replace(/[^a-zA-Z0-9_-]+/g, '_');
       const screenshotPath = path.join(failureDir, `${safeName}_FAILED.png`);
 
-      await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => {});
-      await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' });
+      if (sharedPage && !sharedPage.isClosed()) {
+        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => {});
+        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => {});
+      }
 
       const workerDiffFile = path.resolve(`diff_debug_target-worker-${workerId}.png`);
       if (fs.existsSync(workerDiffFile)) {
         const savedDiffPath = path.join(failureDir, `${safeName}_DIFF_TARGET.png`);
         fs.copyFileSync(workerDiffFile, savedDiffPath);
-        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' });
+        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => {});
       }
 
       console.log(`[FAILURE ARTIFACT] Saved failure screenshot to: ${screenshotPath}`);
+
+      // Reset sharedPage state so a failed test doesn't break the next test on this worker
+      if (sharedPage && !sharedPage.isClosed()) {
+        await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        await sharedPage.getByTitle('Open active layers').click({ timeout: 5000 }).catch(() => {});
+        await sharedPage.getByRole('button', { name: 'Reset map view' }).click({ timeout: 5000 }).catch(() => {});
+      }
     }
-    
-    // Inside test.afterEach, right BEFORE deleting tempFiles:
+
+    // Save ~1 in every 7 passing tests (up to 45 images) for YOLO training variety
     if (testInfo.status === 'passed') {
       const workerImg1 = path.resolve(`img1-worker-${workerId}.png`);
-      // Save ~1 in every 8 passing tests (up to 40 images) for YOLO training variety
       if (fs.existsSync(workerImg1)) {
         const trainDir = path.resolve('auscope_dataset', 'images', 'train');
         fs.mkdirSync(trainDir, { recursive: true });
@@ -134,6 +148,7 @@ test.describe('API-Driven Tests', () => {
       }
     }
   });
+
 
   // Shared helper that navigates, opens the layer, runs the layer check, and cleans up
   async function executeLayerWorkflow(
@@ -239,14 +254,14 @@ test.describe('API-Driven Tests', () => {
         if (!borehole.name) continue; // Skips empty ACT record
 
         const boreholeTestName = `test ${i} (${borehole.state}): select ${layerGroup} - ${layerName} - ${borehole.name}`;
-        test(boreholeTestName, async ({ page }) => {
-          await executeLayerWorkflow(page, layerGroup, layerName, boreholeTestName, borehole);
+        test(boreholeTestName, async () => {
+          await executeLayerWorkflow(sharedPage, layerGroup, layerName, boreholeTestName, borehole);
         });
       }
     } else {
       const testName = `test ${i}: select ${layerGroup} - ${layerName}`;
-      test(testName, async ({ page }) => {
-        await executeLayerWorkflow(page, layerGroup, layerName, testName);
+      test(testName, async () => {
+        await executeLayerWorkflow(sharedPage, layerGroup, layerName, testName);
       });
     }
   });
@@ -316,7 +331,7 @@ async function testSingleNvclBorehole(
   let latestImg1!: PNG;
 
   for (let attempt = 0; attempt < 10; attempt++) {
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => { });
     await page.waitForTimeout(1000);
 
     //const imgBuffer1 = await page.screenshot({ clip: boxFeatures });
@@ -440,130 +455,130 @@ async function testSingleNvclBorehole(
 }
 
 
-  async function featureInfo(page: Page, scalar?: string) {
-    console.log("featureInfo().Dialog(Feature Information).open(features found)");
-    await page.waitForTimeout(5 * 1000);
+async function featureInfo(page: Page, scalar?: string) {
+  console.log("featureInfo().Dialog(Feature Information).open(features found)");
+  await page.waitForTimeout(5 * 1000);
 
-    const imageButton = page.getByRole('button', { name: 'Image' });
-    const hasImageButton = await imageButton.waitFor({ state: 'visible', timeout: 1500 })
+  const imageButton = page.getByRole('button', { name: 'Image' });
+  const hasImageButton = await imageButton.waitFor({ state: 'visible', timeout: 1500 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (hasImageButton) {
+    await page.getByRole('button', { name: 'Image' }).click();
+    await page.waitForTimeout(1 * 1000);
+    const arrow = page.locator('.ng-arrow-wrapper');
+    const hasArrow = await arrow.waitFor({ state: 'visible', timeout: 5000 })
       .then(() => true)
       .catch(() => false);
+    if (hasArrow) {
 
-    if (hasImageButton) {
-      await page.getByRole('button', { name: 'Image' }).click();
+      await page.locator('.ng-arrow-wrapper').click(); // seems to need this to make image display and scalars work
       await page.waitForTimeout(1 * 1000);
-      const arrow = page.locator('.ng-arrow-wrapper');
-      const hasArrow = await arrow.waitFor({ state: 'visible', timeout: 5000 })
-        .then(() => true)
-        .catch(() => false);
-      if (hasArrow) {
-
-        await page.locator('.ng-arrow-wrapper').click(); // seems to need this to make image display and scalars work
+      // await arrowWrapper.click();
+      await page.waitForTimeout(200);
+      await page.getByRole('button', { name: 'Scalar' }).click();
+      await page.waitForTimeout(1 * 1000);
+      if (scalar && (scalar?.length > 0)) {
+        //await page.getByRole('row', { name: 'Grp1 uTSAS Definition' }).getByLabel('').check();
+        await page.getByRole('row', { name: scalar }).getByLabel('').check();
+        await page.locator('.ti-bar-chart-alt').click();
         await page.waitForTimeout(1 * 1000);
-        // await arrowWrapper.click();
-        await page.waitForTimeout(200);
-        await page.getByRole('button', { name: 'Scalar' }).click();
+        await page.getByText('value').click();
+        await page.getByText('scatter').click();
         await page.waitForTimeout(1 * 1000);
-        if (scalar && (scalar?.length > 0)) {
-          //await page.getByRole('row', { name: 'Grp1 uTSAS Definition' }).getByLabel('').check();
-          await page.getByRole('row', { name: scalar }).getByLabel('').check();
-          await page.locator('.ti-bar-chart-alt').click();
-          await page.waitForTimeout(1 * 1000);
-          await page.getByText('value').click();
-          await page.getByText('scatter').click();
-          await page.waitForTimeout(1 * 1000);
-        }
-      } else {
-        console.log("WARNING: Image page failed to load");
       }
     } else {
-      console.log("WARNING: No Image button found");
+      console.log("WARNING: Image page failed to load");
     }
-    await page.getByRole('button', { name: 'Close' }).click();
-    await page.waitForTimeout(1 * 1000);
+  } else {
+    console.log("WARNING: No Image button found");
   }
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(1 * 1000);
+}
 
 
-  /**
-   * Universally scans the map canvas box by toggling feature opacity.
-   * Returns absolute screen coordinates (CSS pixels) for clicking or dragging targets.
-   */
-  async function locateFeatureCoordinates(
-    page: Page,
-    canvasBox: { x: number; y: number; width: number; height: number },
-    devicePixelRatio: number,
-    boreholeName: string,
-    stageLabel: 'initial' | 'zoomed'
-  ): Promise<{ absoluteX: number; absoluteY: number; minX: number; minY: number; maxX: number; maxY: number }> {
+/**
+ * Universally scans the map canvas box by toggling feature opacity.
+ * Returns absolute screen coordinates (CSS pixels) for clicking or dragging targets.
+ */
+async function locateFeatureCoordinates(
+  page: Page,
+  canvasBox: { x: number; y: number; width: number; height: number },
+  devicePixelRatio: number,
+  boreholeName: string,
+  stageLabel: 'initial' | 'zoomed'
+): Promise<{ absoluteX: number; absoluteY: number; minX: number; minY: number; maxX: number; maxY: number }> {
 
-    // Establish flat viewport center as baseline fallback coordinates
-    const absoluteCentreX = canvasBox.x + (canvasBox.width / 2);
-    const absoluteCentreY = canvasBox.y + (canvasBox.height / 2);
+  // Establish flat viewport center as baseline fallback coordinates
+  const absoluteCentreX = canvasBox.x + (canvasBox.width / 2);
+  const absoluteCentreY = canvasBox.y + (canvasBox.height / 2);
 
-    console.log(`Running ${stageLabel} canvas scan for: ${boreholeName}`);
+  console.log(`Running ${stageLabel} canvas scan for: ${boreholeName}`);
 
-    // 1. Capture clean baseline state image frame
-    await page.getByRole('slider').fill('0');
-    await page.waitForTimeout(600); // Settle opacity transition
+  // 1. Capture clean baseline state image frame
+  await page.getByRole('slider').fill('0');
+  await page.waitForTimeout(600); // Settle opacity transition
 
-    //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
-    const imgBuffer0 = await captureCesiumCanvas(page);
-    const img0 = PNG.sync.read(imgBuffer0);
+  //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
+  const imgBuffer0 = await captureCesiumCanvas(page);
+  const img0 = PNG.sync.read(imgBuffer0);
 
-    // 2. Capture active layer feature frame
-    await page.getByRole('slider').fill('100');
-    await page.waitForTimeout(600); // Settle point visibility
+  // 2. Capture active layer feature frame
+  await page.getByRole('slider').fill('100');
+  await page.waitForTimeout(600); // Settle point visibility
 
-    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
-    const imgBuffer1 = await captureCesiumCanvas(page);
-    const img1 = PNG.sync.read(imgBuffer1);
-    const diff = new PNG({ width: img0.width, height: img0.height });
+  //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
+  const imgBuffer1 = await captureCesiumCanvas(page);
+  const img1 = PNG.sync.read(imgBuffer1);
+  const diff = new PNG({ width: img0.width, height: img0.height });
 
-    // 3. Process image variation differences
-    pixelmatch(
-      img0.data,
-      img1.data,
-      diff.data,
-      img0.width,
-      img0.height,
-      { threshold: stageLabel === 'zoomed' ? 0.1 : 0.2 } // High sensitivity tuning for zoomed views
-    );
+  // 3. Process image variation differences
+  pixelmatch(
+    img0.data,
+    img1.data,
+    diff.data,
+    img0.width,
+    img0.height,
+    { threshold: stageLabel === 'zoomed' ? 0.1 : 0.2 } // High sensitivity tuning for zoomed views
+  );
 
-    // 4. Trace bounding coordinates of changed cluster pixels
-    let minX = img0.width, minY = img0.height, maxX = 0, maxY = 0;
-    for (let y = 0; y < img0.height; y++) {
-      for (let x = 0; x < img0.width; x++) {
-        const idx = (img0.width * y + x) << 2;
-        const isRed = diff.data[idx] === 255 && diff.data[idx + 1] === 0 && diff.data[idx + 2] === 0;
-        if (isRed) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+  // 4. Trace bounding coordinates of changed cluster pixels
+  let minX = img0.width, minY = img0.height, maxX = 0, maxY = 0;
+  for (let y = 0; y < img0.height; y++) {
+    for (let x = 0; x < img0.width; x++) {
+      const idx = (img0.width * y + x) << 2;
+      const isRed = diff.data[idx] === 255 && diff.data[idx + 1] === 0 && diff.data[idx + 2] === 0;
+      if (isRed) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
     }
+  }
 
-    // 5. Build coordinate profile
-    if (minX === img0.width) {
-      console.warn(`[WARN] Target features missed delta thresholds during ${stageLabel} scan.`);
-      return {
-        absoluteX: absoluteCentreX,
-        absoluteY: absoluteCentreY,
-        minX, minY, maxX, maxY
-      };
-    }
-
-    // Convert raw hardware bitmap points down to Web CSS spatial targets
-    const cssFeatureX = (minX + ((maxX - minX) / 2)) / devicePixelRatio;
-    const cssFeatureY = (minY + ((maxY - minY) / 2)) / devicePixelRatio;
-
+  // 5. Build coordinate profile
+  if (minX === img0.width) {
+    console.warn(`[WARN] Target features missed delta thresholds during ${stageLabel} scan.`);
     return {
-      absoluteX: canvasBox.x + cssFeatureX,
-      absoluteY: canvasBox.y + cssFeatureY,
+      absoluteX: absoluteCentreX,
+      absoluteY: absoluteCentreY,
       minX, minY, maxX, maxY
     };
   }
+
+  // Convert raw hardware bitmap points down to Web CSS spatial targets
+  const cssFeatureX = (minX + ((maxX - minX) / 2)) / devicePixelRatio;
+  const cssFeatureY = (minY + ((maxY - minY) / 2)) / devicePixelRatio;
+
+  return {
+    absoluteX: canvasBox.x + cssFeatureX,
+    absoluteY: canvasBox.y + cssFeatureY,
+    minX, minY, maxX, maxY
+  };
+}
 
 async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>, testName: string) {
   const MAX_RETRIES = 30;
@@ -583,7 +598,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
     const boxFeatures = await page.locator('.cesium-widget > canvas').boundingBox();
     if (boxFeatures) {
       //imgBuffer1 = await page.screenshot({ clip: boxFeatures });
-      imgBuffer1 = await captureCesiumCanvas( page);
+      imgBuffer1 = await captureCesiumCanvas(page);
     }
     if (!imgBuffer1) {
       await page.waitForTimeout(1000);
@@ -669,15 +684,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
 
       for (let z = 0; z < 2; z++) {
-        await page.evaluate(({ x, y }) => {
-          const canvas = document.querySelector('.cesium-widget > canvas');
-          canvas?.dispatchEvent(new WheelEvent('wheel', {
-            deltaY: -180,
-            clientX: x,
-            clientY: y,
-            bubbles: true,
-          }));
-        }, { x: densestCluster.absoluteX, y: densestCluster.absoluteY });
+        await page.mouse.wheel(0, -180);
         await page.waitForTimeout(300);
       }
       await page.waitForTimeout(1500);
@@ -753,7 +760,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         clickAttempt === 1 && densestCluster.isLabelOnly
           ? { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY }
           : densestCluster.found
-          ? await getRandomZoomedFeatureCoordinates(
+            ? await getRandomZoomedFeatureCoordinates(
               page,
               canvasBox,
               devicePixelRatio,
@@ -762,7 +769,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
               clickAttempt - 1,
               activeDiffData
             )
-          : { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY };
+            : { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY };
 
 
 
@@ -895,7 +902,7 @@ async function captureLayerDiff(
     await page.waitForTimeout(300);
   }
 
-  await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => { });
 
   const opacitySlider = page.getByRole('slider').last();
   await opacitySlider.fill('0', { force: true });
@@ -2007,24 +2014,42 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 }
 
 async function captureCesiumCanvas(page: Page): Promise<Buffer> {
-  const dataUrl = await page.evaluate(() => {
+  if (!process.env.CI) {
+    const box = await page.locator('.cesium-widget > canvas').boundingBox();
+    if (!box) throw new Error('Cesium canvas bounding box not found');
+    return await page.screenshot({ clip: box });
+  }
+
+  // On Linux CI (SwiftShader), read via offscreen 2D canvas to avoid compositor hangs
+  const { width, height, base64 } = await page.evaluate(() => {
     const srcCanvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
     if (!srcCanvas) throw new Error('Cesium canvas not found');
 
-    // Downscale by 50% on CI to reduce SwiftShader pixel readback work by 4x
-    const scale = 0.5;
-    const w = Math.floor(srcCanvas.width * scale);
-    const h = Math.floor(srcCanvas.height * scale);
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
 
     const offscreen = document.createElement('canvas');
     offscreen.width = w;
     offscreen.height = h;
     const ctx = offscreen.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable');
-    ctx.drawImage(srcCanvas, 0, 0, w, h);
-    return offscreen.toDataURL('image/png');
+    ctx.drawImage(srcCanvas, 0, 0);
+
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const bytes = new Uint8Array(imageData.data.buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[]);
+    }
+
+    return { width: w, height: h, base64: btoa(binary) };
   });
-  return Buffer.from(dataUrl.split(',')[1], 'base64');
+
+  const png = new PNG({ width, height });
+  Buffer.from(base64, 'base64').copy(png.data);
+  return PNG.sync.write(png);
 }
+
 
 

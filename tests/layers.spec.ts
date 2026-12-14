@@ -1987,16 +1987,11 @@ async function nvclLayer(page: Page, imgInitialBuffer0: Buffer<ArrayBufferLike>)
 
 async function captureCesiumCanvas(page: Page): Promise<Buffer> {
   const dataUrl = await page.evaluate(() => {
-    return new Promise<string>((resolve, reject) => {
-      requestAnimationFrame(() => {
-        const canvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
-        if (!canvas) {
-          reject(new Error('Cesium canvas not found'));
-          return;
-        }
-        resolve(canvas.toDataURL('image/png'));
-      });
-    });
+    const canvas = document.querySelector('.cesium-widget > canvas') as HTMLCanvasElement | null;
+    if (!canvas) {
+      throw new Error('Cesium canvas not found');
+    }
+    return canvas.toDataURL('image/png');
   });
   return Buffer.from(dataUrl.split(',')[1], 'base64');
 }

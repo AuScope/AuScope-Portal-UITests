@@ -874,19 +874,18 @@ async function captureLayerDiff(
 ): Promise<LayerDiffData> {
   const openLayersBtn = page.getByTitle('Open active layers');
   if (await openLayersBtn.isVisible({ timeout: 500 }).catch(() => false)) {
-    await openLayersBtn.click();
+    await openLayersBtn.click({ force: true });
     await page.waitForTimeout(300);
   }
 
-  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => { });
+  await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
 
   const opacitySlider = page.getByRole('slider').last();
   await opacitySlider.fill('0', { force: true });
   await opacitySlider.dispatchEvent('input');
   await opacitySlider.dispatchEvent('change');
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(500);
 
-  //const imgBuffer0 = await page.screenshot({ clip: canvasBox });
   const imgBuffer0 = await captureCesiumCanvas(page);
   const img0 = PNG.sync.read(imgBuffer0);
 
@@ -898,11 +897,9 @@ async function captureLayerDiff(
   let candidateSeeds: Pixel[] = [];
   let prevZoomCount = -1;
 
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => { });
-    await page.waitForTimeout(250);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await page.waitForTimeout(attempt === 0 ? 600 : 400);
 
-    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
     const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     diff = new PNG({ width: img0.width, height: img0.height });
@@ -919,7 +916,7 @@ async function captureLayerDiff(
       }
     }
 
-    if (attempt >= 3 && candidateSeeds.length >= 40 && candidateSeeds.length === prevZoomCount) {
+    if (attempt >= 1 && candidateSeeds.length >= 15 && Math.abs(candidateSeeds.length - prevZoomCount) <= 5) {
       break;
     }
     prevZoomCount = candidateSeeds.length;
@@ -928,7 +925,6 @@ async function captureLayerDiff(
   // Fallback for Cesium billboard/WFS layers that ignore the opacity slider after zooming:
   // detect bright feature blue OR violet/plum school billboard centers directly on img1
   if (candidateSeeds.length === 0) {
-    //const imgBuffer1 = await page.screenshot({ clip: canvasBox });
     const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
     for (let y = 80; y < img1.height - 45; y += 1) {

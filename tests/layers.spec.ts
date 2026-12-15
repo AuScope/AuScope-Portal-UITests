@@ -703,7 +703,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         await page.mouse.wheel(0, 180);
         await page.waitForTimeout(300);
         await page.mouse.wheel(0, 180);
-        await page.waitForTimeout(process.env.CI ? 2500 : 1000);
+        await page.waitForTimeout(process.env.CI ? 3500 : 1000);
         activeDiffData = densestCluster.diffData;
       } else {
         console.log(`[TEST] Zoomed opacity diff returned 0 pixels (Cesium billboard layer). Clicking "Reset map view" and scanning local billboard markers.`);
@@ -767,23 +767,34 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
     const MAX_CLICK_ATTEMPTS = 3;
     let validFeatureLoaded = false;
 
+    const previousClicks: Array<{ x: number; y: number }> = [];
+
     for (let clickAttempt = 1; clickAttempt <= MAX_CLICK_ATTEMPTS; clickAttempt++) {
       const targetCoords =
         clickAttempt === 1 && densestCluster.isLabelOnly
           ? { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY }
           : densestCluster.found
             ? await getRandomZoomedFeatureCoordinates(
-              page,
-              canvasBox,
-              devicePixelRatio,
-              testName,
-              densestCluster,
-              clickAttempt - 1,
-              activeDiffData
-            )
+                page,
+                canvasBox,
+                devicePixelRatio,
+                testName,
+                densestCluster,
+                clickAttempt - 1,
+                activeDiffData
+              )
             : { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY };
 
-
+      // If Pass 2 returned the exact same coordinate as a previous missed attempt, spiral-offset by ±6px
+      const alreadyTried = previousClicks.some(
+        (prev) => prev.x === targetCoords.absoluteX && prev.y === targetCoords.absoluteY
+      );
+      if (alreadyTried) {
+        const offset = clickAttempt === 2 ? 6 : -6;
+        targetCoords.absoluteX += offset;
+        targetCoords.absoluteY += offset;
+      }
+      previousClicks.push({ x: targetCoords.absoluteX, y: targetCoords.absoluteY });
 
       console.log(`Attempt ${clickAttempt}/${MAX_CLICK_ATTEMPTS}: Clicking feature at (${targetCoords.absoluteX}, ${targetCoords.absoluteY})`);
       await page.mouse.click(targetCoords.absoluteX, targetCoords.absoluteY);
@@ -809,7 +820,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
           .first();
 
         if (await closeBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-          await closeBtn.click();
+          await closeBtn.click({ force: true });
         } else {
           await page.keyboard.press('Escape');
         }

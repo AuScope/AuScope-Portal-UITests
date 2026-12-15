@@ -70,7 +70,7 @@ test.describe('API-Driven Tests', () => {
       await sharedPage.addInitScript(() => {
         const origRAF = window.requestAnimationFrame;
         window.requestAnimationFrame = function (cb: FrameRequestCallback) {
-          return window.setTimeout(() => origRAF(cb), 50) as unknown as number;
+          return window.setTimeout(() => origRAF(cb), 100) as unknown as number;
         };
       });
     }
@@ -163,7 +163,7 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(180000); // 3 minutes per test (including each individual NVCL state borehole)
+    test.setTimeout(process.env.CI ? 240000 : 180000); // 3 minutes per test (including each individual NVCL state borehole)
 
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);

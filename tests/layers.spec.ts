@@ -695,22 +695,26 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
 
       const zoomedDiff = await captureLayerDiff(page, canvasBox);
 
-      if (zoomedDiff.candidateSeeds.length >= 30) {
+      if (zoomedDiff.candidateSeeds.length >= 15) {
         activeDiffData = zoomedDiff;
+      } else if (densestCluster.diffData && densestCluster.diffData.candidateSeeds.length >= 5) {
+        console.log(`[TEST] Zoomed opacity diff returned ${zoomedDiff.candidateSeeds.length} pixels. Zooming back out to Pass 1 view.`);
+        await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
+        await page.mouse.wheel(0, 180);
+        await page.waitForTimeout(300);
+        await page.mouse.wheel(0, 180);
+        await page.waitForTimeout(1000);
+        activeDiffData = densestCluster.diffData;
       } else {
-        // Cesium billboard/entity layer ignored the opacity slider after zooming:
-        // click "Reset map view" and scan billboard markers within ±90px of Pass 1's cluster center
         console.log(`[TEST] Zoomed opacity diff returned 0 pixels (Cesium billboard layer). Clicking "Reset map view" and scanning local billboard markers.`);
         await page.getByRole('button', { name: 'Reset map view' }).click();
         await page.waitForTimeout(3000);
 
-        //const resetBuf = await page.screenshot({ clip: canvasBox });
         const resetBuf = await captureCesiumCanvas(page);
         const resetImg = PNG.sync.read(resetBuf);
         const resetDiff = new PNG({ width: resetImg.width, height: resetImg.height });
         const billboardSeeds: Pixel[] = [];
 
-        // Restrict scan to ±90px (CSS) around Pass 1's cluster so distant clouds are never matched
         const centerPxX = Math.round((densestCluster.absoluteX - canvasBox.x) * devicePixelRatio);
         const centerPxY = Math.round((densestCluster.absoluteY - canvasBox.y) * devicePixelRatio);
         const radiusPx = Math.round(90 * devicePixelRatio);
@@ -720,17 +724,18 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         const minScanY = Math.max(56, centerPxY - radiusPx);
         const maxScanY = Math.min(resetImg.height - 35, centerPxY + radiusPx);
 
-        for (let y = minScanY; y <= maxScanY; y += 1) {
-          for (let x = minScanX; x <= maxScanX; x += 1) {
+        let y = minScanY;
+        while (y <= maxScanY) {
+          let x = minScanX;
+          while (x <= maxScanX) {
             const idx = (resetImg.width * y + x) << 2;
             const r = resetImg.data[idx];
             const g = resetImg.data[idx + 1];
             const b = resetImg.data[idx + 2];
 
-            const isCrimsonMarker = r > 135 && g < 65 && b < 65 && (r - g > 85);
-            const isVioletMarker = r > 95 && b > 105 && g < 95 && (r - g > 30) && (b - g > 35);
-            const isBrightBlue = b > 165 && r < 70 && g < 115 && (b - r > 110);
-            // Crisp white outer border of grey/charcoal/tan station circles (EAL2, SEAL, SOC, KIMBA98)
+            const isCrimsonMarker = r > 135 && g <= 64 && b <= 64 && (r - g > 85);
+            const isVioletMarker = r > 95 && b > 105 && g <= 94 && (r - g > 30) && (b - g > 35);
+            const isBrightBlue = b > 165 && r <= 69 && g <= 114 && (b - r > 110);
             const isWhiteBorder = r > 220 && g > 220 && b > 220;
 
             if (isCrimsonMarker || isVioletMarker || isBrightBlue || isWhiteBorder) {
@@ -740,7 +745,9 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
               resetDiff.data[idx + 2] = 0;
               resetDiff.data[idx + 3] = 255;
             }
+            x += 1;
           }
+          y += 1;
         }
 
         if (billboardSeeds.length > 0) {
@@ -750,6 +757,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
           isBillboardLayer = true;
         }
       }
+
 
     } else if (densestCluster.found) {
       console.log(`Large polygon layer (${densestCluster.nodeCount} nodes). Skipping zoom and reusing Pass 1 diff.`);

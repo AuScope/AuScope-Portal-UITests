@@ -1537,6 +1537,84 @@ async function getRandomZoomedFeatureCoordinates(
 
       targetPixelX = Math.round((trueMinX + trueMaxX) / 2);
       targetPixelY = Math.round((trueMinY + trueMaxY) / 2);
+
+      if (featW <= 32 && featH <= 32) {
+        // Case 1: Compact point marker or hollow ring — refine bounding box at 1px resolution
+        let trueMinX = minX, trueMaxX = maxX, trueMinY = minY, trueMaxY = maxY;
+        const scanMinX = Math.max(0, minX - 10);
+        const scanMaxX = Math.min(diff.width - 1, maxX + 10);
+        const scanMinY = Math.max(0, minY - 10);
+        const scanMaxY = Math.min(diff.height - 1, maxY + 10);
+
+        for (let sy = scanMinY; sy <= scanMaxY; sy++) {
+          for (let sx = scanMinX; sx <= scanMaxX; sx++) {
+            const idx = (diff.width * sy + sx) << 2;
+            if (diff.data[idx] === 255 && diff.data[idx + 2] === 0) {
+              if (sx < trueMinX) trueMinX = sx;
+              if (sx > trueMaxX) trueMaxX = sx;
+              if (sy < trueMinY) trueMinY = sy;
+              if (sy > trueMaxY) trueMaxY = sy;
+            }
+          }
+        }
+
+        targetPixelX = Math.round((trueMinX + trueMaxX) / 2);
+        targetPixelY = Math.round((trueMinY + trueMaxY) / 2);
+
+        // ---> INSERT NEW SNAP CHECK RIGHT HERE <---
+        const midIdx = (diff.width * targetPixelY + targetPixelX) << 2;
+        const isMidColored = diff.data[midIdx] === 255 && diff.data[midIdx + 2] === 0;
+        if (!isMidColored) {
+          let hasLeft = false, hasRight = false, hasTop = false, hasBottom = false;
+          for (const p of chosenFeature) {
+            if (p.x < targetPixelX - 2) hasLeft = true;
+            if (p.x > targetPixelX + 2) hasRight = true;
+            if (p.y < targetPixelY - 2) hasTop = true;
+            if (p.y > targetPixelY + 2) hasBottom = true;
+          }
+          const isHollowRing = hasLeft && hasRight && hasTop && hasBottom;
+          if (!isHollowRing) {
+            let nearest = chosenFeature[0];
+            let minDist = Infinity;
+            for (const p of chosenFeature) {
+              const d = (p.x - targetPixelX) ** 2 + (p.y - targetPixelY) ** 2;
+              if (d < minDist) {
+                minDist = d;
+                nearest = p;
+              }
+            }
+            targetPixelX = nearest.x;
+            targetPixelY = nearest.y;
+          }
+        }
+      } else if (featW <= 105 && featH > 20 && featH <= 55) {
+        // ... keep Case 2 as-is ...
+      } else {
+        // Case 3: Larger polygons or lines — pick the pixel with the highest local neighbor density
+        const step = chosenFeature.length > 300 ? Math.ceil(chosenFeature.length / 300) : 1;
+        let bestCorePixel = chosenFeature.at(0)!;
+        let maxNeighbors = -1;
+
+        for (let i = 0; i < chosenFeature.length; i += step) {
+          const candidate = chosenFeature.at(i)!;
+          let neighborCount = 0;
+          for (let j = 0; j < chosenFeature.length; j += step) {
+            const other = chosenFeature.at(j)!;
+            // ---> CHANGE <= 10 TO <= 4 RIGHT HERE <---
+            if (Math.abs(candidate.x - other.x) <= 4 && Math.abs(candidate.y - other.y) <= 4) {
+              neighborCount++;
+            }
+          }
+          if (neighborCount > maxNeighbors) {
+            maxNeighbors = neighborCount;
+            bestCorePixel = candidate;
+          }
+        }
+
+        targetPixelX = bestCorePixel.x;
+        targetPixelY = bestCorePixel.y;
+      }
+
     } else if (featW <= 105 && featH > 20 && featH <= 55) {
       // Case 2: Point/star icon with a short sample-ID text label stacked directly above it
       // (e.g. "168988" above a yellow star): the clickable icon sits at the bottom center!

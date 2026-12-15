@@ -106,7 +106,8 @@ jobs:
               if (!fs.existsSync(summaryFile)) continue;
 
               const content = fs.readFileSync(summaryFile, "utf8");
-              const match = content.match(/Passed:\s*(\d+)\s*\|\s*Failed:\s*(\d+)\s*\|\s*Skipped:\s*(\d+)\s*\|\s*Total:\s*(\d+)/);
+              const clean = content.replace(/\*/g, "");
+              const match = clean.match(/Passed:\s*(\d+)\s*\|\s*Failed:\s*(\d+)\s*\|\s*Skipped:\s*(\d+)\s*\|\s*Total:\s*(\d+)/);
               if (match) {
                 totalPassed += Number(match[1]);
                 totalFailed += Number(match[2]);

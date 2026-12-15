@@ -703,7 +703,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         await page.mouse.wheel(0, 180);
         await page.waitForTimeout(300);
         await page.mouse.wheel(0, 180);
-        await page.waitForTimeout(1000);
+        await page.waitForTimeout(process.env.CI ? 2500 : 1000);
         activeDiffData = densestCluster.diffData;
       } else {
         console.log(`[TEST] Zoomed opacity diff returned 0 pixels (Cesium billboard layer). Clicking "Reset map view" and scanning local billboard markers.`);

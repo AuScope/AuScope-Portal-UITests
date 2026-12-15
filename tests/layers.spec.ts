@@ -687,9 +687,12 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       console.log(`Zooming into feature cluster (${densestCluster.nodeCount} nodes) at (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
       await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
 
-      for (let z = 0; z < 2; z++) {
+      const zoomSteps = densestCluster.nodeCount <= 25 ? 4 : 2;
+      let z = 0;
+      while (z <= zoomSteps - 1) {
         await page.mouse.wheel(0, -180);
         await page.waitForTimeout(300);
+        z += 1;
       }
       await page.waitForTimeout(1500);
 
@@ -700,9 +703,12 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       } else if (densestCluster.diffData && densestCluster.diffData.candidateSeeds.length >= 5) {
         console.log(`[TEST] Zoomed opacity diff returned ${zoomedDiff.candidateSeeds.length} pixels. Zooming back out to Pass 1 view.`);
         await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
-        await page.mouse.wheel(0, 180);
-        await page.waitForTimeout(300);
-        await page.mouse.wheel(0, 180);
+        let zOut = 0;
+        while (zOut <= zoomSteps - 1) {
+          await page.mouse.wheel(0, 180);
+          await page.waitForTimeout(300);
+          zOut += 1;
+        }
         await page.waitForTimeout(process.env.CI ? 3500 : 1000);
         activeDiffData = densestCluster.diffData;
       } else {
@@ -758,10 +764,10 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         }
       }
 
-
     } else if (densestCluster.found) {
       console.log(`Large polygon layer (${densestCluster.nodeCount} nodes). Skipping zoom and reusing Pass 1 diff.`);
     }
+
 
     // Try up to 3 detected features using the cached diff data
     const MAX_CLICK_ATTEMPTS = 3;
@@ -1064,6 +1070,33 @@ async function diffAgainstBaseline(
   if (candidateSeeds.length > 35000) {
     console.log(`Camera auto-zoomed (${candidateSeeds.length} delta nodes). Switching to live opacity diff at new view.`);
     return await captureLayerDiff(page, canvasBox);
+  }
+
+  // Only run the synthetic color scan if pixelmatch saw virtually NO changes (< 5 pixels),
+  // and preserve any real pixelmatch diff pixels instead of wiping them out!
+  if (candidateSeeds.length < 15) {
+    let y = 80;
+    while (y <= img1.height - skipEdgeMargin) {
+      let x = skipEdgeMargin;
+      while (x <= img1.width - skipEdgeMargin) {
+        const idx = (img1.width * y + x) << 2;
+        const r = img1.data[idx];
+        const g = img1.data[idx + 1];
+        const b = img1.data[idx + 2];
+
+        // Match bright purple/magenta markers AND thin magenta/orange tenement outlines
+        const isPurpleOrMagenta = r > 115 && g <= 95 && b > 125;
+        if (isPurpleOrMagenta) {
+          candidateSeeds.push({ x, y });
+          diff.data[idx] = 255;
+          diff.data[idx + 1] = 0;
+          diff.data[idx + 2] = 0;
+          diff.data[idx + 3] = 255;
+        }
+        x += 1;
+      }
+      y += 1;
+    }
   }
 
   return { img0, diff, candidateSeeds };

@@ -70,7 +70,7 @@ test.describe('API-Driven Tests', () => {
       await sharedPage.addInitScript(() => {
         const origRAF = window.requestAnimationFrame;
         window.requestAnimationFrame = function (cb: FrameRequestCallback) {
-          return window.setTimeout(() => origRAF(cb), 200) as unknown as number;
+          return window.setTimeout(() => origRAF(cb), 50) as unknown as number;
         };
       });
     }
@@ -88,7 +88,7 @@ test.describe('API-Driven Tests', () => {
     await sharedPage?.close();
   });
 
-  test.afterEach(async ({}, testInfo) => {
+  test.afterEach(async ({ }, testInfo) => {
     const workerId = testInfo.workerIndex;
     const tempFiles = [
       path.resolve(`img0-worker-${workerId}.png`),
@@ -106,24 +106,24 @@ test.describe('API-Driven Tests', () => {
       const screenshotPath = path.join(failureDir, `${safeName}_FAILED.png`);
 
       if (sharedPage && !sharedPage.isClosed()) {
-        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => {});
-        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => {});
+        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => { });
+        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => { });
       }
 
       const workerDiffFile = path.resolve(`diff_debug_target-worker-${workerId}.png`);
       if (fs.existsSync(workerDiffFile)) {
         const savedDiffPath = path.join(failureDir, `${safeName}_DIFF_TARGET.png`);
         fs.copyFileSync(workerDiffFile, savedDiffPath);
-        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => {});
+        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => { });
       }
 
       console.log(`[FAILURE ARTIFACT] Saved failure screenshot to: ${screenshotPath}`);
 
       // Reset sharedPage state so a failed test doesn't break the next test on this worker
       if (sharedPage && !sharedPage.isClosed()) {
-        await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
-        await sharedPage.getByTitle('Open active layers').click({ timeout: 5000 }).catch(() => {});
-        await sharedPage.getByRole('button', { name: 'Reset map view' }).click({ timeout: 5000 }).catch(() => {});
+        await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' }).catch(() => { });
+        await sharedPage.getByTitle('Open active layers').click({ timeout: 5000 }).catch(() => { });
+        await sharedPage.getByRole('button', { name: 'Reset map view' }).click({ timeout: 5000 }).catch(() => { });
       }
     }
 
@@ -146,6 +146,10 @@ test.describe('API-Driven Tests', () => {
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
       }
+    }
+
+    if (process.env.CI) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   });
 

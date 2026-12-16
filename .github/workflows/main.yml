@@ -90,22 +90,23 @@ jobs:
             const fs = require("fs");
             const path = require("path");
 
-            const baseDir = path.resolve("all-shards");
-            const shardDirs = fs.existsSync(baseDir)
-              ? fs.readdirSync(baseDir).sort()
-              : [];
+            function findSummaries(dir, results = []) {
+              if (!fs.existsSync(dir)) return results;
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const fullPath = path.join(dir, entry.name);
+                if (entry.isDirectory()) findSummaries(fullPath, results);
+                else if (entry.name === "layer-test-summary.md") results.push(fullPath);
+              }
+              return results;
+            }
 
-            let totalPassed = 0;
-            let totalFailed = 0;
-            let totalSkipped = 0;
-            let totalExecuted = 0;
+            const files = findSummaries(path.resolve("all-shards")).sort();
+            let totalPassed = 0, totalFailed = 0, totalSkipped = 0, totalExecuted = 0;
             const sections = [];
 
-            for (const dir of shardDirs) {
-              const summaryFile = path.join(baseDir, dir, "layer-test-summary.md");
-              if (!fs.existsSync(summaryFile)) continue;
-
-              const content = fs.readFileSync(summaryFile, "utf8");
+            for (const file of files) {
+              const label = path.basename(path.dirname(file));
+              const content = fs.readFileSync(file, "utf8");
               const clean = content.replace(/\*/g, "");
               const match = clean.match(/Passed:\s*(\d+)\s*\|\s*Failed:\s*(\d+)\s*\|\s*Skipped:\s*(\d+)\s*\|\s*Total:\s*(\d+)/);
               if (match) {
@@ -114,7 +115,7 @@ jobs:
                 totalSkipped += Number(match[3]);
                 totalExecuted += Number(match[4]);
               }
-              sections.push(`### ${dir}\n\n${content}`);
+              sections.push(`### ${label}\n\n${content}`);
             }
 
             const combinedReport = [
@@ -141,3 +142,4 @@ jobs:
           name: merged-layer-test-summary
           path: merged-layer-test-summary.md
           retention-days: 30
+

@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.test_filter != '' && '["1/1"]' || '["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]') }}
+        shard: ${{ fromJSON(github.event.inputs.test_filter != '' && '["1/1"]' || '["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]') }}
 
     env:
       CI: true
@@ -42,7 +42,7 @@ jobs:
 
       - name: Run Playwright tests
         env:
-          TEST_FILTER: ${{ inputs.test_filter }}
+          TEST_FILTER: ${{ github.event.inputs.test_filter }}
         run: |
           if [ -n "$TEST_FILTER" ]; then
             npx playwright test tests/layers.spec.ts \
@@ -85,8 +85,8 @@ jobs:
           path: all-shards/
 
       - name: Combine shard reports & publish summary
-      run: |
-        node -e '
+        run: |
+          node << 'EOF'
           const fs = require("fs");
           const path = require("path");
 
@@ -121,8 +121,8 @@ jobs:
           const combinedReport = [
             "# AuScope Portal UI Tests — Combined Suite Summary",
             "",
-            `| Passed | Failed | Skipped | Total | Shards Found |`,
-            `| :---: | :---: | :---: | :---: | :---: |`,
+            "| Passed | Failed | Skipped | Total | Shards Found |",
+            "| :---: | :---: | :---: | :---: | :---: |",
             `| **${totalPassed}** | **${totalFailed}** | **${totalSkipped}** | **${totalExecuted}** | ${sections.length} |`,
             "",
             "---",
@@ -134,3 +134,11 @@ jobs:
           if (process.env.GITHUB_STEP_SUMMARY) {
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, combinedReport);
           }
+          EOF
+
+      - name: Upload merged summary report
+        uses: actions/upload-artifact@v5
+        with:
+          name: merged-layer-test-summary
+          path: merged-layer-test-summary.md
+          retention-days: 30

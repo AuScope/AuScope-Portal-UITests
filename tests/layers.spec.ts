@@ -2200,6 +2200,3 @@ async function captureCesiumCanvas(page: Page): Promise<Buffer> {
   Buffer.from(base64, 'base64').copy(png.data);
   return PNG.sync.write(png);
 }
-
-
-

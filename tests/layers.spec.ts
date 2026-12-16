@@ -163,7 +163,7 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(process.env.CI ? 240000 : 180000); // 3 minutes per test (including each individual NVCL state borehole)
+    test.setTimeout(process.env.CI ? 120000 : 180000); // 3 minutes per test (including each individual NVCL state borehole)
 
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);
@@ -1012,7 +1012,7 @@ async function diffAgainstBaseline(
   canvasBox: { x: number; y: number; width: number; height: number },
   baselineBuffer: Buffer
 ): Promise<LayerDiffData> {
-  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => { });
+  await page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => { });
   await page.waitForTimeout(1000);
 
   const img0 = PNG.sync.read(baselineBuffer);

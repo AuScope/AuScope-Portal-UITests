@@ -45,10 +45,43 @@ test.describe('API-Driven Tests', () => {
 
   let sharedPage: Page;
 
+    async function createPortalPage(browser: any): Promise<Page> {
+    const page = await browser.newPage();
+
+    await page.addInitScript(() => {
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        type: string,
+        attrs?: any
+      ) {
+        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+          attrs = { ...attrs, preserveDrawingBuffer: true };
+        }
+        return origGetContext.call(this, type, attrs);
+      } as any;
+    });
+
+    if (process.env.CI) {
+      await page.addInitScript(() => {
+        const origRAF = window.requestAnimationFrame;
+        window.requestAnimationFrame = function (cb: FrameRequestCallback) {
+          return window.setTimeout(() => origRAF(cb), 100) as unknown as number;
+        };
+      });
+    }
+
+    await page.goto(portalUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveTitle(/AuScope Discovery Portal/);
+    await page.getByTitle('Open active layers').click();
+    await page.getByRole('button', { name: 'Reset map view' }).click();
+    await page.waitForTimeout(3000);
+    return page;
+  }
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(90000);
-    sharedPage = await browser.newPage();
+    sharedPage = await createPortalPage(browser);
 
     // 1. Force preserveDrawingBuffer before page load so WebGL readbacks never return blank
     await sharedPage.addInitScript(() => {
@@ -63,24 +96,9 @@ test.describe('API-Driven Tests', () => {
         }
         return origGetContext.call(this, type, attrs);
       } as any;
-    });
-
-    // 2. Throttle Cesium's 60fps render loop to ~5fps on CPU-only CI runners
-    if (process.env.CI) {
-      await sharedPage.addInitScript(() => {
-        const origRAF = window.requestAnimationFrame;
-        window.requestAnimationFrame = function (cb: FrameRequestCallback) {
-          return window.setTimeout(() => origRAF(cb), 100) as unknown as number;
-        };
-      });
-    }
-
-    await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' });
-    await expect(sharedPage).toHaveTitle(/AuScope Discovery Portal/);
-
-    await sharedPage.getByTitle('Open active layers').click();
-    await sharedPage.getByRole('button', { name: 'Reset map view' }).click();
-    await sharedPage.waitForTimeout(4000);
+    });  test.beforeAll(async ({ browser }, testInfo) => {
+    testInfo.setTimeout(90000);
+    sharedPage = await createPortalPage(browser);
   });
 
 
@@ -88,7 +106,7 @@ test.describe('API-Driven Tests', () => {
     await sharedPage?.close();
   });
 
-  test.afterEach(async ({ }, testInfo) => {
+  test.afterEach(async ({ browser }, testInfo) => {
     const workerId = testInfo.workerIndex;
     const tempFiles = [
       path.resolve(`img0-worker-${workerId}.png`),
@@ -106,25 +124,22 @@ test.describe('API-Driven Tests', () => {
       const screenshotPath = path.join(failureDir, `${safeName}_FAILED.png`);
 
       if (sharedPage && !sharedPage.isClosed()) {
-        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => { });
-        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => { });
+        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => {});
+        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => {});
       }
 
       const workerDiffFile = path.resolve(`diff_debug_target-worker-${workerId}.png`);
       if (fs.existsSync(workerDiffFile)) {
         const savedDiffPath = path.join(failureDir, `${safeName}_DIFF_TARGET.png`);
         fs.copyFileSync(workerDiffFile, savedDiffPath);
-        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => { });
+        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => {});
       }
 
       console.log(`[FAILURE ARTIFACT] Saved failure screenshot to: ${screenshotPath}`);
 
-      // Reset sharedPage state so a failed test doesn't break the next test on this worker
-      if (sharedPage && !sharedPage.isClosed()) {
-        await sharedPage.goto(portalUrl, { waitUntil: 'domcontentloaded' }).catch(() => { });
-        await sharedPage.getByTitle('Open active layers').click({ timeout: 5000 }).catch(() => { });
-        await sharedPage.getByRole('button', { name: 'Reset map view' }).click({ timeout: 5000 }).catch(() => { });
-      }
+      // Close the broken/hung tab and create a fresh page so subsequent tests on this shard don't domino-fail
+      await sharedPage?.close().catch(() => {});
+      sharedPage = await createPortalPage(browser);
     }
 
     // Save ~1 in every 7 passing tests (up to 45 images) for YOLO training variety
@@ -152,6 +167,7 @@ test.describe('API-Driven Tests', () => {
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   });
+
 
 
   // Shared helper that navigates, opens the layer, runs the layer check, and cleans up

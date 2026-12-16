@@ -142,4 +142,3 @@ jobs:
           name: merged-layer-test-summary
           path: merged-layer-test-summary.md
           retention-days: 30
-

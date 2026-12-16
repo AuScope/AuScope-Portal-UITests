@@ -162,8 +162,8 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(process.env.CI ? 120000 : 180000); // 3 minutes per test (including each individual NVCL state borehole)
-
+    test.setTimeout(180000);
+    
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);
 

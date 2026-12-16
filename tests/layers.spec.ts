@@ -78,25 +78,8 @@ test.describe('API-Driven Tests', () => {
     await page.waitForTimeout(3000);
     return page;
   }
-
+    
   test.beforeAll(async ({ browser }, testInfo) => {
-    testInfo.setTimeout(90000);
-    sharedPage = await createPortalPage(browser);
-
-    // 1. Force preserveDrawingBuffer before page load so WebGL readbacks never return blank
-    await sharedPage.addInitScript(() => {
-      const origGetContext = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (
-        this: HTMLCanvasElement,
-        type: string,
-        attrs?: any
-      ) {
-        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
-          attrs = { ...attrs, preserveDrawingBuffer: true };
-        }
-        return origGetContext.call(this, type, attrs);
-      } as any;
-    });  test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(90000);
     sharedPage = await createPortalPage(browser);
   });

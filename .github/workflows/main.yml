@@ -70,3 +70,74 @@ jobs:
             test-results/
           if-no-files-found: ignore
           retention-days: 30
+
+  merge-summaries:
+    name: Merge Shard Summaries
+    needs: playwright-tests
+    if: always()
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: playwright-test-results-shard-*
+          path: all-shards/
+
+      - name: Combine shard reports & publish summary
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            const baseDir = path.resolve("all-shards");
+            const shardDirs = fs.existsSync(baseDir)
+              ? fs.readdirSync(baseDir).sort()
+              : [];
+
+            let totalPassed = 0;
+            let totalFailed = 0;
+            let totalSkipped = 0;
+            let totalExecuted = 0;
+            const sections = [];
+
+            for (const dir of shardDirs) {
+              const summaryFile = path.join(baseDir, dir, "layer-test-summary.md");
+              if (!fs.existsSync(summaryFile)) continue;
+
+              const content = fs.readFileSync(summaryFile, "utf8");
+              const clean = content.replace(/\*/g, "");
+              const match = clean.match(/Passed:\s*(\d+)\s*\|\s*Failed:\s*(\d+)\s*\|\s*Skipped:\s*(\d+)\s*\|\s*Total:\s*(\d+)/);
+              if (match) {
+                totalPassed += Number(match[1]);
+                totalFailed += Number(match[2]);
+                totalSkipped += Number(match[3]);
+                totalExecuted += Number(match[4]);
+              }
+              sections.push(`### ${dir}\n\n${content}`);
+            }
+
+            const combinedReport = [
+              "# AuScope Portal UI Tests — Combined Suite Summary",
+              "",
+              `| Passed | Failed | Skipped | Total | Shards Found |`,
+              `| :---: | :---: | :---: | :---: | :---: |`,
+              `| **${totalPassed}** | **${totalFailed}** | **${totalSkipped}** | **${totalExecuted}** | ${sections.length} |`,
+              "",
+              "---",
+              "",
+              ...sections
+            ].join("\n");
+
+            fs.writeFileSync("merged-layer-test-summary.md", combinedReport);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, combinedReport);
+            }
+          '
+
+      - name: Upload merged summary report
+        uses: actions/upload-artifact@v5
+        with:
+          name: merged-layer-test-summary
+          path: merged-layer-test-summary.md
+          retention-days: 30

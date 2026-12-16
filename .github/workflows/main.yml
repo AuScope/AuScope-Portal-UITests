@@ -134,4 +134,3 @@ jobs:
           if (process.env.GITHUB_STEP_SUMMARY) {
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, combinedReport);
           }
-        '

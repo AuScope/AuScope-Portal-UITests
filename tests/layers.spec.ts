@@ -6,6 +6,7 @@ import pixelmatch from 'pixelmatch';
 import * as fs from 'fs';
 import { PNG } from 'pngjs';
 import path from 'path';
+import { detectMapFeaturesWithYolo } from './yoloDetector';
 
 export default defineConfig({
   fullyParallel: true,
@@ -45,7 +46,7 @@ test.describe('API-Driven Tests', () => {
 
   let sharedPage: Page;
 
-    async function createPortalPage(browser: any): Promise<Page> {
+  async function createPortalPage(browser: any): Promise<Page> {
     const page = await browser.newPage();
 
     await page.addInitScript(() => {
@@ -78,7 +79,7 @@ test.describe('API-Driven Tests', () => {
     await page.waitForTimeout(3000);
     return page;
   }
-    
+
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(90000);
     sharedPage = await createPortalPage(browser);
@@ -107,21 +108,31 @@ test.describe('API-Driven Tests', () => {
       const screenshotPath = path.join(failureDir, `${safeName}_FAILED.png`);
 
       if (sharedPage && !sharedPage.isClosed()) {
-        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => {});
-        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => {});
+        // 1. Save pure Cesium canvas PNG into auscope_dataset/images/train/ for YOLO active learning
+        const failCanvasBuf = await captureCesiumCanvas(sharedPage).catch(() => null);
+        if (failCanvasBuf) {
+          const trainDir = path.resolve('auscope_dataset/images/train');
+          fs.mkdirSync(trainDir, { recursive: true });
+          fs.writeFileSync(path.join(trainDir, `${safeName}.png`), failCanvasBuf);
+          console.log(`[ACTIVE LEARNING] Saved failed canvas image to: auscope_dataset/images/train/${safeName}.png`);
+        }
+
+        // 2. Save full-page browser screenshot for debugging
+        await sharedPage.screenshot({ path: screenshotPath, fullPage: true, timeout: 5000 }).catch(() => { });
+        await testInfo.attach('failure-screenshot', { path: screenshotPath, contentType: 'image/png' }).catch(() => { });
       }
 
       const workerDiffFile = path.resolve(`diff_debug_target-worker-${workerId}.png`);
       if (fs.existsSync(workerDiffFile)) {
         const savedDiffPath = path.join(failureDir, `${safeName}_DIFF_TARGET.png`);
         fs.copyFileSync(workerDiffFile, savedDiffPath);
-        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => {});
+        await testInfo.attach('crosshair-diff', { path: savedDiffPath, contentType: 'image/png' }).catch(() => { });
       }
 
       console.log(`[FAILURE ARTIFACT] Saved failure screenshot to: ${screenshotPath}`);
 
       // Close the broken/hung tab and create a fresh page so subsequent tests on this shard don't domino-fail
-      await sharedPage?.close().catch(() => {});
+      await sharedPage?.close().catch(() => { });
       sharedPage = await createPortalPage(browser);
     }
 
@@ -163,23 +174,39 @@ test.describe('API-Driven Tests', () => {
   ) {
     const startDate: Date = new Date();
     test.setTimeout(180000);
-    
+
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);
 
     await page.getByTitle('Open active layers').click();
     await page.getByRole('button', { name: 'Reset map view' }).click();
     await page.getByRole('combobox', { name: 'Enter search term here...' }).click();
+    await page.waitForTimeout(4000);
 
-    await page.waitForTimeout(6 * 1000);
-
-    // Capture initial baseline screenshot
-    let imgBuffer0;
+    // Wait until the Cesium globe camera finishes settling (two consecutive frames match)
+    let imgBuffer0: Buffer | undefined;
     const boxBaseline = await page.locator('.cesium-widget > canvas').boundingBox();
-    if (boxBaseline) {
-      //imgBuffer0 = await page.screenshot({ clip: boxBaseline });
-      imgBuffer0 = await captureCesiumCanvas(page);
+    if (!boxBaseline) {
+      throw new Error('Unable to capture the baseline map screenshot.');
     }
+
+    for (let settleAttempt = 0; settleAttempt < 6; settleAttempt++) {
+      const snapA = await page.screenshot({ clip: boxBaseline });
+      await page.waitForTimeout(1500);
+      const snapB = await page.screenshot({ clip: boxBaseline });
+
+      const pngA = PNG.sync.read(snapA);
+      const pngB = PNG.sync.read(snapB);
+      const settleDiff = new PNG({ width: pngA.width, height: pngA.height });
+      const movingPixels = pixelmatch(pngA.data, pngB.data, settleDiff.data, pngA.width, pngA.height, { threshold: 0.02 });
+
+      if (500 > movingPixels) {
+        imgBuffer0 = snapB;
+        break;
+      }
+      imgBuffer0 = snapB;
+    }
+
     if (!imgBuffer0) {
       throw new Error('Unable to capture the baseline map screenshot.');
     }
@@ -207,15 +234,28 @@ test.describe('API-Driven Tests', () => {
 
     await page.waitForTimeout(2 * 1000);
     if (isLayerOk) {
+      // Wait for Cesium's initial camera animation to finish before capturing baseline
+      await page.waitForTimeout(3000);
+      const preAddBox = await page.locator('.cesium-widget > canvas').boundingBox();
       const freshBaselineBuffer = await captureCesiumCanvas(page);
 
       await page.locator('a').filter({ hasText: 'Add ' + layerName }).getByRole('button').first().click({ force: true });
-      await page.waitForTimeout(1 * 1000);
+      await page.waitForTimeout(1500);
+
+      // If adding the layer shifted the canvas box (e.g., Browse -> Active Layers drawer transition),
+      // recapture the baseline before features finish streaming in
+      const postAddBox = await page.locator('.cesium-widget > canvas').boundingBox();
+      const boxShifted =
+        preAddBox &&
+        postAddBox &&
+        (Math.abs(preAddBox.x - postAddBox.x) > 2 || Math.abs(preAddBox.width - postAddBox.width) > 2);
+
+      const alignedBaselineBuffer = boxShifted ? await captureCesiumCanvas(page) : freshBaselineBuffer;
 
       if (borehole) {
         await testSingleNvclBorehole(page, borehole);
       } else {
-        await checkForFeatures(page, freshBaselineBuffer, testName);
+        await checkForFeatures(page, alignedBaselineBuffer, testName);
       }
 
       // Re-open Active Layers sidebar if clicking the map collapsed it, then remove the layer
@@ -234,6 +274,7 @@ test.describe('API-Driven Tests', () => {
       test.skip(true, `Layer "${layerName}" is marked unavailable (🚫) in the portal UI.`);
       return;
     }
+
 
     const endDate: Date = new Date();
     const totalSeconds = Math.floor((endDate.getTime() - startDate.getTime()) / 1000);
@@ -668,106 +709,125 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       throw new Error('Lost tracking window reference profiles.');
     }
 
-    // Pass 1: Locate the densest non-label feature cluster (or label left edge if label-only)
-    const densestCluster = await getDensestFeatureCluster(
-      page,
-      canvasBox,
-      devicePixelRatio,
-      testName,
-      imgBuffer0
-    );
-
-    let activeDiffData = densestCluster.diffData;
-    let isBillboardLayer = false;
-
-    if (densestCluster.found && densestCluster.isLabelOnly) {
-      // ... existing label-only zoom loop ...
-    } else if (densestCluster.found && (densestCluster.nodeCount <= 500 || (densestCluster.nodeCount <= 5000 && (densestCluster.totalRawNodes ?? 0) <= 15000))) {
-      console.log(`Zooming into feature cluster (${densestCluster.nodeCount} nodes) at (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
-      await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
-
-      const zoomSteps = densestCluster.nodeCount <= 25 ? 4 : 2;
-      let z = 0;
-      while (z <= zoomSteps - 1) {
-        await page.mouse.wheel(0, -180);
-        await page.waitForTimeout(300);
-        z += 1;
-      }
-      await page.waitForTimeout(1500);
-
-      const zoomedDiff = await captureLayerDiff(page, canvasBox);
-
-      if (zoomedDiff.candidateSeeds.length >= 15) {
-        activeDiffData = zoomedDiff;
-      } else if (densestCluster.diffData && densestCluster.diffData.candidateSeeds.length >= 5) {
-        console.log(`[TEST] Zoomed opacity diff returned ${zoomedDiff.candidateSeeds.length} pixels. Zooming back out to Pass 1 view.`);
-        await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
-        let zOut = 0;
-        while (zOut <= zoomSteps - 1) {
-          await page.mouse.wheel(0, 180);
-          await page.waitForTimeout(300);
-          zOut += 1;
-        }
-        await page.waitForTimeout(process.env.CI ? 3500 : 1000);
-        activeDiffData = densestCluster.diffData;
-      } else {
-        console.log(`[TEST] Zoomed opacity diff returned 0 pixels (Cesium billboard layer). Clicking "Reset map view" and scanning local billboard markers.`);
-        await page.getByRole('button', { name: 'Reset map view' }).click();
-        await page.waitForTimeout(3000);
-
-        const resetBuf = await captureCesiumCanvas(page);
-        const resetImg = PNG.sync.read(resetBuf);
-        const resetDiff = new PNG({ width: resetImg.width, height: resetImg.height });
-        const billboardSeeds: Pixel[] = [];
-
-        const centerPxX = Math.round((densestCluster.absoluteX - canvasBox.x) * devicePixelRatio);
-        const centerPxY = Math.round((densestCluster.absoluteY - canvasBox.y) * devicePixelRatio);
-        const radiusPx = Math.round(90 * devicePixelRatio);
-
-        const minScanX = Math.max(45, centerPxX - radiusPx);
-        const maxScanX = Math.min(Math.floor(resetImg.width * 0.90), centerPxX + radiusPx);
-        const minScanY = Math.max(56, centerPxY - radiusPx);
-        const maxScanY = Math.min(resetImg.height - 35, centerPxY + radiusPx);
-
-        let y = minScanY;
-        while (y <= maxScanY) {
-          let x = minScanX;
-          while (x <= maxScanX) {
-            const idx = (resetImg.width * y + x) << 2;
-            const r = resetImg.data[idx];
-            const g = resetImg.data[idx + 1];
-            const b = resetImg.data[idx + 2];
-
-            const isCrimsonMarker = r > 135 && g <= 64 && b <= 64 && (r - g > 85);
-            const isVioletMarker = r > 95 && b > 105 && g <= 94 && (r - g > 30) && (b - g > 35);
-            const isBrightBlue = b > 165 && r <= 69 && g <= 114 && (b - r > 110);
-            const isWhiteBorder = r > 220 && g > 220 && b > 220;
-
-            if (isCrimsonMarker || isVioletMarker || isBrightBlue || isWhiteBorder) {
-              billboardSeeds.push({ x, y });
-              resetDiff.data[idx] = 255;
-              resetDiff.data[idx + 1] = 0;
-              resetDiff.data[idx + 2] = 0;
-              resetDiff.data[idx + 3] = 255;
-            }
-            x += 1;
-          }
-          y += 1;
-        }
-
-        if (billboardSeeds.length > 0) {
-          activeDiffData = { img0: resetImg, diff: resetDiff, candidateSeeds: billboardSeeds };
-        } else {
-          activeDiffData = densestCluster.diffData;
-          isBillboardLayer = true;
-        }
-      }
-
-    } else if (densestCluster.found) {
-      console.log(`Large polygon layer (${densestCluster.nodeCount} nodes). Skipping zoom and reusing Pass 1 diff.`);
+    // 1. Run YOLO11n FIRST on the clean, unzoomed canvas (matching the training image scale)
+    const liveCanvasBuf = await captureCesiumCanvas(page);
+    const yoloDetections = await detectMapFeaturesWithYolo(liveCanvasBuf, canvasBox, 0.12);
+    if (yoloDetections.length > 0) {
+      console.log(
+        `[YOLO11n] Detected ${yoloDetections.length} map feature(s). Top conf: ${(yoloDetections[0].conf * 100).toFixed(1)}%`
+      );
     }
 
+    // 2. Only run Pass 1 / Pass 2 pixel-diff + zoom if YOLO11n found fewer than 3 targets
+    let densestCluster: any = { found: false, isLabelOnly: false, absoluteX: canvasBox.x + canvasBox.width / 2, absoluteY: canvasBox.y + canvasBox.height / 2 };
+    let activeDiffData: any = null;
+    let isBillboardLayer = false;
 
+    if (yoloDetections.length < 3) {
+      densestCluster = await getDensestFeatureCluster(
+        page,
+        canvasBox,
+        devicePixelRatio,
+        testName,
+        imgBuffer0
+      );
+      activeDiffData = densestCluster.diffData;
+
+      if (densestCluster.found && densestCluster.isLabelOnly) {
+        // Scale-dependent layer: progressively zoom in on the label's left edge until features render
+        console.log(`[TEST] Label-only view detected. Progressively zooming into left edge (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
+        await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
+
+        let revealedFeatures = false;
+        for (let zoomStep = 1; zoomStep <= 4; zoomStep++) {
+          await page.mouse.wheel(0, -220);
+          await page.waitForTimeout(1800);
+
+          activeDiffData = await captureLayerDiff(page, canvasBox);
+          if (activeDiffData.candidateSeeds.length > 0) {
+            console.log(`[TEST] Features appeared after ${zoomStep} zoom step(s) (${activeDiffData.candidateSeeds.length} delta pixels).`);
+            revealedFeatures = true;
+            break;
+          }
+        }
+        if (!revealedFeatures) {
+          throw new Error(`FAIL: Layer "${testName}" only displayed a text label and no clickable features appeared after zooming into its left edge.`);
+        }
+      } else if (
+        densestCluster.found &&
+        (501 > densestCluster.nodeCount || (5001 > densestCluster.nodeCount && 15001 > (densestCluster.totalRawNodes ?? 0)))
+      ) {
+        // Probe how the layer responds to the opacity slider BEFORE zooming:
+        // Cesium billboard/entity layers ignore the opacity slider (fewer than 30 delta pixels),
+        // so skipping zoom preserves Pass 1's exact marker coordinates without camera drift.
+        const opacityProbe = await captureLayerDiff(page, canvasBox);
+
+        if (250 > opacityProbe.candidateSeeds.length) {
+          console.log(`[TEST] Layer ignored opacity slider (${opacityProbe.candidateSeeds.length} pixels). Scanning map for compact billboard icons.`);
+          isBillboardLayer = true;
+
+          const liveBuf = await captureCesiumCanvas(page);
+          const liveImg = PNG.sync.read(liveBuf);
+          const liveDiff = new PNG({ width: liveImg.width, height: liveImg.height });
+          const markerSeeds: Pixel[] = [];
+
+          const minY = Math.round(105 * devicePixelRatio);
+          const maxY = liveImg.height - Math.round(35 * devicePixelRatio);
+          const minX = Math.round(145 * devicePixelRatio);
+          const maxX = Math.floor(liveImg.width * 0.90);
+
+          let y = minY;
+          while (maxY >= y) {
+            let x = minX;
+            while (maxX >= x) {
+              const idx = (liveImg.width * y + x) << 2;
+              const r = liveImg.data[idx];
+              const g = liveImg.data[idx + 1];
+              const b = liveImg.data[idx + 2];
+
+              const max = Math.max(r, g, b);
+              const min = Math.min(r, g, b);
+              const saturation = max === 0 ? 0 : (max - min) / max;
+              const value = max / 255;
+
+              // Exclude shallow cyan/turquoise ocean water (b > g with low red)
+              const isShallowOcean = b > g && r <= 130 && saturation <= 0.72;
+              const isVividMarker = !isShallowOcean && saturation > 0.52 && value > 0.60;
+              // Pure white outer ring of circular station markers (SKIPPY, KIMBA98, SOC, SEAL)
+              const isPureWhiteRing = r >= 245 && g >= 245 && b >= 245;
+
+              if (isVividMarker || isPureWhiteRing) {
+                markerSeeds.push({ x, y });
+                liveDiff.data[idx] = 255;
+                liveDiff.data[idx + 1] = 0;
+                liveDiff.data[idx + 2] = 0;
+                liveDiff.data[idx + 3] = 255;
+              }
+              x += 1;
+            }
+            y += 1;
+          }
+
+          activeDiffData = markerSeeds.length > 0
+            ? { img0: liveImg, diff: liveDiff, candidateSeeds: markerSeeds }
+            : opacityProbe;
+        } else {
+          console.log(`Zooming into feature cluster (${densestCluster.nodeCount} nodes) at (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
+          await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
+
+          for (let z = 0; 2 > z; z++) {
+            await page.mouse.wheel(0, -180);
+            await page.waitForTimeout(300);
+          }
+          await page.waitForTimeout(2500);
+
+          const zoomedDiff = await captureLayerDiff(page, canvasBox);
+          activeDiffData = zoomedDiff.candidateSeeds.length > 29 ? zoomedDiff : opacityProbe;
+        }
+      } else if (densestCluster.found) {
+        console.log(`Large polygon layer (${densestCluster.nodeCount} nodes). Skipping zoom and reusing Pass 1 diff.`);
+      }
+    }
     // Try up to 3 detected features using the cached diff data
     const MAX_CLICK_ATTEMPTS = 3;
     let validFeatureLoaded = false;
@@ -775,19 +835,22 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
     const previousClicks: Array<{ x: number; y: number }> = [];
 
     for (let clickAttempt = 1; clickAttempt <= MAX_CLICK_ATTEMPTS; clickAttempt++) {
-      const targetCoords =
-        clickAttempt === 1 && densestCluster.isLabelOnly
+      const yoloPick = yoloDetections[clickAttempt - 1];
+      const targetCoords = yoloPick
+        ? { absoluteX: yoloPick.absoluteX, absoluteY: yoloPick.absoluteY }
+        : clickAttempt === 1 && (densestCluster.isLabelOnly || isBillboardLayer)
           ? { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY }
           : densestCluster.found
             ? await getRandomZoomedFeatureCoordinates(
-                page,
-                canvasBox,
-                devicePixelRatio,
-                testName,
-                densestCluster,
-                clickAttempt - 1,
-                activeDiffData
-              )
+              page,
+              canvasBox,
+              devicePixelRatio,
+              testName,
+              densestCluster,
+              clickAttempt - 1,
+              activeDiffData,
+              isBillboardLayer
+            )
             : { absoluteX: densestCluster.absoluteX, absoluteY: densestCluster.absoluteY };
 
       // If Pass 2 returned the exact same coordinate as a previous missed attempt, spiral-offset by ±6px
@@ -974,31 +1037,38 @@ async function captureLayerDiff(
     prevZoomCount = candidateSeeds.length;
   }
 
-  // Fallback for Cesium billboard/WFS layers that ignore the opacity slider after zooming:
-  // detect bright feature blue OR violet/plum school billboard centers directly on img1
+  // Generic fallback for Cesium billboard/entity layers that ignore the opacity slider:
   if (candidateSeeds.length === 0) {
     const imgBuffer1 = await captureCesiumCanvas(page);
     const img1 = PNG.sync.read(imgBuffer1);
-    for (let y = 80; y < img1.height - 45; y += 1) {
-      for (let x = 45; x < img1.width - 45; x += 1) {
+    const maxY = img1.height - 46;
+    const maxX = img1.width - 46;
+    let y = 80;
+    while (maxY >= y) {
+      let x = 45;
+      while (maxX >= x) {
         const idx = (img1.width * y + x) << 2;
         const r = img1.data[idx];
         const g = img1.data[idx + 1];
         const b = img1.data[idx + 2];
 
-        // 1. Bright Cesium WFS blue (e.g. UNSW Groundwater / Calperum)
-        const isBrightBlue = b > 160 && r < 75 && g < 115 && b - r > 100;
-        // 2. Violet/plum billboard center (e.g. Seismographs in Schools Network)
-        const isVioletBillboard = r > 95 && b > 105 && g < 95 && (r - g > 30) && (b - g > 35);
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const saturation = max === 0 ? 0 : (max - min) / max;
+        const value = max / 255;
 
-        if (isBrightBlue || isVioletBillboard) {
+        const isHighSatMarker = saturation > 0.68 && value > 0.55;
+
+        if (isHighSatMarker) {
           candidateSeeds.push({ x, y });
           diff.data[idx] = 255;
           diff.data[idx + 1] = 0;
           diff.data[idx + 2] = 0;
           diff.data[idx + 3] = 255;
         }
+        x += 1;
       }
+      y += 1;
     }
   }
 
@@ -1032,7 +1102,7 @@ async function diffAgainstBaseline(
   const candidateSeeds: Pixel[] = [];
   const skipEdgeMargin = 45;
 
-  for (let y = 80; y < img0.height - skipEdgeMargin; y += 2) {
+  for (let y = 5; y < img0.height - skipEdgeMargin; y += 2) {
     for (let x = skipEdgeMargin; x < img0.width - skipEdgeMargin; x += 2) {
       const idx = (img0.width * y + x) << 2;
       if (diff.data[idx] === 255 && diff.data[idx + 2] === 0) {
@@ -1045,7 +1115,7 @@ async function diffAgainstBaseline(
   // scan img1 directly for the bright purple/magenta seismic station markers
   if (candidateSeeds.length < 20) {
     candidateSeeds.length = 0;
-    for (let y = 80; y < img1.height - skipEdgeMargin; y += 2) {
+    for (let y = 56; y < img1.height - skipEdgeMargin; y += 2) {
       for (let x = skipEdgeMargin; x < img1.width - skipEdgeMargin; x += 2) {
         const idx = (img1.width * y + x) << 2;
         const r = img1.data[idx];
@@ -1064,11 +1134,13 @@ async function diffAgainstBaseline(
       }
     }
   }
-  // If > 35,000 pixels changed, the layer auto-flew/zoomed the camera to a new region.
-  // Switch to live opacity diff at the new camera position so basemap changes are ignored!
-  if (candidateSeeds.length > 35000) {
-    console.log(`Camera auto-zoomed (${candidateSeeds.length} delta nodes). Switching to live opacity diff at new view.`);
-    return await captureLayerDiff(page, canvasBox);
+  // Only switch to live opacity diff if > 110,000 pixels changed AND the layer actually responds to the opacity slider
+  if (candidateSeeds.length > 110000) {
+    const liveDiff = await captureLayerDiff(page, canvasBox);
+    if (liveDiff.candidateSeeds.length >= 250) {
+      console.log(`Camera auto-zoomed (${candidateSeeds.length} delta nodes). Switching to live opacity diff at new view.`);
+      return liveDiff;
+    }
   }
 
   // Only run the synthetic color scan if pixelmatch saw virtually NO changes (< 5 pixels),
@@ -1139,20 +1211,34 @@ async function getDensestFeatureCluster(
     };
   }
 
-  const isSidebarOpen = await page.getByTitle('Close active layers').isVisible().catch(() => false);
-  const leftMarginPx = isSidebarOpen ? Math.round(435 * devicePixelRatio) : Math.round(42 * devicePixelRatio);
-  const topMarginPx = Math.round(56 * devicePixelRatio);
+  // The floating "Browse" button extends ~135px past the canvas left edge, and the top toolbar extends ~72px down
+  const leftMarginPx = Math.round(145 * devicePixelRatio);
+  const topMarginPx = Math.round(105 * devicePixelRatio);
 
   // Strip UI overlays and bottom status bar
   const bottomLimitPx = img0.height - Math.round(35 * devicePixelRatio);
   const mapSeeds = candidateSeeds.filter(seed => {
-    if (seed.x < leftMarginPx || seed.x > img0.width * 0.90) return false;
-    if (seed.y < topMarginPx || seed.y > bottomLimitPx) return false;
+    if (seed.x <= leftMarginPx - 1 || seed.x >= img0.width * 0.90) return false;
+    if (seed.y <= topMarginPx - 1 || seed.y >= bottomLimitPx) return false;
     return true;
   });
 
 
-  const activeSeeds = mapSeeds.length > 0 ? mapSeeds : candidateSeeds;
+  if (mapSeeds.length === 0) {
+    console.log(`[WARN] Pass 1 found 0 map pixels outside UI margins.`);
+    return {
+      absoluteX: canvasBox.x + canvasBox.width / 2,
+      absoluteY: canvasBox.y + canvasBox.height / 2,
+      found: false,
+      isLabelOnly: false,
+      nodeCount: 0,
+      totalRawNodes: candidateSeeds.length,
+      diffData
+    };
+  }
+
+  const activeSeeds = mapSeeds;
+
   const stride = activeSeeds.length > 3000 ? Math.ceil(activeSeeds.length / 3000) : 1;
   const sampledSeeds = stride === 1 ? activeSeeds : activeSeeds.filter((_, idx) => idx % stride === 0);
 
@@ -1278,7 +1364,11 @@ async function getDensestFeatureCluster(
   const solidClusters = nonBannerClusters.filter(hasSolidCore);
   const rankedClusters = solidClusters.length > 0 ? solidClusters : nonBannerClusters;
   rankedClusters.sort((a, b) => b.length - a.length);
-  const densestCluster = rankedClusters.at(0)!;
+
+  // Filter out 1–3 pixel noise specks when real multi-pixel icons/polygons exist
+  const multiPixelClusters = rankedClusters.filter(c => c.length >= 4);
+  const finalClusters = multiPixelClusters.length > 0 ? multiPixelClusters : rankedClusters;
+  const densestCluster = finalClusters.at(0)!;
 
   // Pick the pixel with the highest local neighbor density (dead center of the icon/feature)
   let bestPixel = densestCluster.at(0)!;
@@ -1330,7 +1420,8 @@ async function getRandomZoomedFeatureCoordinates(
   layerName: string,
   fallbackCoords: { absoluteX: number; absoluteY: number },
   attemptIndex: number = 0,
-  cachedDiff?: LayerDiffData
+  cachedDiff?: LayerDiffData,
+  isBillboardLayer: boolean = false
 ): Promise<{ absoluteX: number; absoluteY: number }> {
   console.log(`Pass 2: Scanning view for individual features on "${layerName}"...`);
 
@@ -1346,10 +1437,9 @@ async function getRandomZoomedFeatureCoordinates(
   const sampledSeeds =
     preStride === 1 ? candidateSeeds : candidateSeeds.filter((_, idx) => idx % preStride === 0);
 
-  // Check whether the left Active Layers sidebar is currently expanded
-  const isSidebarOpen = await page.getByTitle('Close active layers').isVisible().catch(() => false);
-  const leftMarginPx = isSidebarOpen ? Math.round(435 * devicePixelRatio) : Math.round(42 * devicePixelRatio);
-  const topMarginPx = Math.round(56 * devicePixelRatio);
+  // The floating "Browse" button extends ~135px past the canvas left edge, and the top toolbar extends ~72px down
+  const leftMarginPx = Math.round(145 * devicePixelRatio);
+  const topMarginPx = Math.round(105 * devicePixelRatio);
 
   // 1. Exclude left sidebar, top search/toolbar strip, and bottom scale/coordinate bar
   const bottomLimitPx = img0.height - Math.round(35 * devicePixelRatio);
@@ -1424,10 +1514,21 @@ async function getRandomZoomedFeatureCoordinates(
     return up + down;
   };
 
+  // Inside getRandomZoomedFeatureCoordinates (right after defining isCoveredByUI and isInsideHorizontalLabelBar):
+  const fallbackPxX = Math.round((fallbackCoords.absoluteX - canvasBox.x) * devicePixelRatio);
+  const fallbackPxY = Math.round((fallbackCoords.absoluteY - canvasBox.y) * devicePixelRatio);
+  const maxRadiusPx = Math.round(140 * devicePixelRatio);
+  // Only restrict Pass 2 to ±140px when Pass 1 locked onto a real multi-pixel cluster (>= 10 nodes)
+  // rather than a 1-node corner noise pixel!
+  const enforceRadius = !isBillboardLayer && cachedDiff && cachedDiff.candidateSeeds.length <= 15000;
+
   // Strip UI overlays and wide horizontal label bars FIRST
   const nonLabelSeeds = sampledSeeds.filter(seed => {
     if (isCoveredByUI(seed.x, seed.y)) return false;
     if (isInsideHorizontalLabelBar(seed.x, seed.y)) return false;
+    if (enforceRadius && (Math.abs(seed.x - fallbackPxX) > maxRadiusPx || Math.abs(seed.y - fallbackPxY) > maxRadiusPx)) {
+      return false;
+    }
     return true;
   });
 
@@ -1548,6 +1649,26 @@ async function getRandomZoomedFeatureCoordinates(
 
     // Sort largest/densest features first
     features.sort((a, b) => b.length - a.length);
+
+    if (isBillboardLayer) {
+      const circularIcons = features.filter(cluster => {
+        let cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity;
+        for (const p of cluster) {
+          if (p.x < cMinX) cMinX = p.x;
+          if (p.x > cMaxX) cMaxX = p.x;
+          if (p.y < cMinY) cMinY = p.y;
+          if (p.y > cMaxY) cMaxY = p.y;
+        }
+        const w = cMaxX - cMinX + 1;
+        const h = cMaxY - cMinY + 1;
+        return w >= 8 && w <= 26 && h >= 8 && h <= 26 && Math.abs(w - h) <= 4;
+      });
+      if (circularIcons.length > 0) {
+        features.length = 0;
+        features.push(...circularIcons);
+      }
+    }
+
     console.log(`Pass 2 detected ${features.length} distinct feature(s). Largest has ${features[0].length} nodes.`);
 
     const chosenFeature = features.at(attemptIndex % features.length)!;

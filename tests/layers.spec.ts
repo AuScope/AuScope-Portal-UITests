@@ -625,7 +625,7 @@ async function locateFeatureCoordinates(
 }
 
 async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>, testName: string) {
-  const MAX_RETRIES = 30;
+  const MAX_RETRIES = 12;
   let featuresFound = false;
   let retryCount = 0;
   const workerId = test.info().workerIndex;

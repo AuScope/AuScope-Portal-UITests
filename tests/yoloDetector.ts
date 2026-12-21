@@ -22,6 +22,7 @@ async function getYoloSession(): Promise<ort.InferenceSession | null> {
   if (cachedSession) return cachedSession;
   const modelPath = path.resolve(__dirname, '../models/auscope-yolo11n.onnx');
   if (!fs.existsSync(modelPath)) return null;
+  ort.env.wasm.numThreads = 1;
   cachedSession = await ort.InferenceSession.create(modelPath, {
     executionProviders: ['wasm']
   });

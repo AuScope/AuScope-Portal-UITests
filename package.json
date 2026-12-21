@@ -38,6 +38,10 @@
     "karma-coverage": "~2.2.0",
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
+    "onnxruntime-web": "^1.31.1",
     "typescript": "~5.6.2"
+  },
+  "allowScripts": {
+    "onnxruntime-node@1.31.1": true
   }
 }

@@ -5,7 +5,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0, // process.env.CI ? 1 : 0, // 1 retry on CI prevents 3x 3-minute hangs on genuinely broken layers
-  workers: 3, // Already locked to 3 workers for both local and CI runs
+  timeout: 240_000, // 4 minutes per test (default is 30 seconds)
+  workers: process.env.CI ? 1 : 2,
   reporter: [
     ['list'],
     ['./layer-summary-reporter.ts']

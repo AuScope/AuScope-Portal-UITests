@@ -112,9 +112,15 @@ test.describe('API-Driven Tests', () => {
         const failCanvasBuf = await captureCesiumCanvas(sharedPage).catch(() => null);
         if (failCanvasBuf) {
           const trainDir = path.resolve('auscope_dataset/images/train');
-          fs.mkdirSync(trainDir, { recursive: true });
-          fs.writeFileSync(path.join(trainDir, `${safeName}.png`), failCanvasBuf);
-          console.log(`[ACTIVE LEARNING] Saved failed canvas image to: auscope_dataset/images/train/${safeName}.png`);
+          const labelPath = path.resolve(`auscope_dataset/labels/train/${safeName}.txt`);
+          const jsonPath = path.join(trainDir, `${safeName}.json`);
+
+          // Never overwrite an image that already has human-drawn annotations!
+          if (!fs.existsSync(labelPath) && !fs.existsSync(jsonPath)) {
+            fs.mkdirSync(trainDir, { recursive: true });
+            fs.writeFileSync(path.join(trainDir, `${safeName}.png`), failCanvasBuf);
+            console.log(`[ACTIVE LEARNING] Saved new failed canvas image to: auscope_dataset/images/train/${safeName}.png`);
+          }
         }
 
         // 2. Save full-page browser screenshot for debugging
@@ -173,7 +179,7 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(240_000); // 4 minutes per test (default is 30 seconds)
+    test.setTimeout(150_000); // 2.5 minutes per test (default is 30 seconds)
 
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);

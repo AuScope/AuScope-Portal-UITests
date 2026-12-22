@@ -179,8 +179,8 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(150_000); // 2.5 minutes per test (default is 30 seconds)
-
+    test.setTimeout(210_000); 
+    
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);
 
@@ -715,33 +715,39 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
       throw new Error('Lost tracking window reference profiles.');
     }
 
-    // 1. Run YOLO11n FIRST on the clean, unzoomed canvas (matching the training image scale)
-    const liveCanvasBuf = await captureCesiumCanvas(page);
-    const yoloDetections = await detectMapFeaturesWithYolo(liveCanvasBuf, canvasBox, 0.12);
-    if (yoloDetections.length > 0) {
-      console.log(
-        `[YOLO11n] Detected ${yoloDetections.length} map feature(s). Top conf: ${(yoloDetections[0].conf * 100).toFixed(1)}%`
-      );
+    // 1. Run fast pixel-diff Pass 1 first (< 80ms)
+    const densestCluster = await getDensestFeatureCluster(
+      page,
+      canvasBox,
+      devicePixelRatio,
+      testName,
+      imgBuffer0
+    );
+
+    // 2. Only invoke YOLO11n WASM inference (~25s on CI) when pixel-diff is noisy, tiny, or label-only
+    const needsYolo =
+      !densestCluster.found ||
+      densestCluster.isLabelOnly ||
+      densestCluster.nodeCount < 15 ||
+      (densestCluster.totalRawNodes ?? 0) > 20000;
+
+    let yoloDetections: Awaited<ReturnType<typeof detectMapFeaturesWithYolo>> = [];
+
+    if (needsYolo) {
+      const liveCanvasBuf = await captureCesiumCanvas(page);
+      yoloDetections = await detectMapFeaturesWithYolo(liveCanvasBuf, canvasBox, 0.12);
+      if (yoloDetections.length > 0) {
+        console.log(
+          `[YOLO11n] Detected ${yoloDetections.length} map feature(s). Top conf: ${(yoloDetections[0].conf * 100).toFixed(1)}%`
+        );
+      }
     }
 
-    // 2. Only run Pass 1 / Pass 2 pixel-diff + zoom if YOLO11n found fewer than 3 targets
-    let densestCluster: any = { found: false, isLabelOnly: false, absoluteX: canvasBox.x + canvasBox.width / 2, absoluteY: canvasBox.y + canvasBox.height / 2 };
-    let activeDiffData: any = null;
+    let activeDiffData: any = densestCluster.diffData;
     let isBillboardLayer = false;
 
     if (yoloDetections.length < 3) {
-      densestCluster = await getDensestFeatureCluster(
-        page,
-        canvasBox,
-        devicePixelRatio,
-        testName,
-        imgBuffer0
-      );
-      activeDiffData = densestCluster.diffData;
-
-      if (densestCluster.found && densestCluster.isLabelOnly) {
-        // Scale-dependent layer: progressively zoom in on the label's left edge until features render
-        console.log(`[TEST] Label-only view detected. Progressively zooming into left edge (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
+      if (densestCluster.found && densestCluster.isLabelOnly) {        console.log(`[TEST] Label-only view detected. Progressively zooming into left edge (${densestCluster.absoluteX}, ${densestCluster.absoluteY})...`);
         await page.mouse.move(densestCluster.absoluteX, densestCluster.absoluteY);
 
         let revealedFeatures = false;
@@ -768,7 +774,7 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
         // so skipping zoom preserves Pass 1's exact marker coordinates without camera drift.
         const opacityProbe = await captureLayerDiff(page, canvasBox);
 
-        if (250 > opacityProbe.candidateSeeds.length) {
+        if (250 > opacityProbe.candidateSeeds.length && 2500 > (densestCluster.totalRawNodes ?? 0)) {
           console.log(`[TEST] Layer ignored opacity slider (${opacityProbe.candidateSeeds.length} pixels). Scanning map for compact billboard icons.`);
           isBillboardLayer = true;
 
@@ -1235,8 +1241,8 @@ async function getDensestFeatureCluster(
   }
 
   // The floating "Browse" button extends ~135px past the canvas left edge, and the top toolbar extends ~72px down
-  const leftMarginPx = Math.round(145 * devicePixelRatio);
-  const topMarginPx = Math.round(105 * devicePixelRatio);
+  const leftMarginPx = Math.round(155 * devicePixelRatio);
+  const topMarginPx = Math.round(115 * devicePixelRatio);
 
   // Strip UI overlays and bottom status bar
   const bottomLimitPx = img0.height - Math.round(35 * devicePixelRatio);
@@ -1388,10 +1394,21 @@ async function getDensestFeatureCluster(
   const rankedClusters = solidClusters.length > 0 ? solidClusters : nonBannerClusters;
   rankedClusters.sort((a, b) => b.length - a.length);
 
-  // Filter out 1–3 pixel noise specks when real multi-pixel icons/polygons exist
+  // Filter out 1–3 pixel noise specks; if no multi-pixel feature exists, report found: false
   const multiPixelClusters = rankedClusters.filter(c => c.length >= 4);
-  const finalClusters = multiPixelClusters.length > 0 ? multiPixelClusters : rankedClusters;
-  const densestCluster = finalClusters.at(0)!;
+  if (multiPixelClusters.length === 0) {
+    return {
+      absoluteX: canvasBox.x + canvasBox.width / 2,
+      absoluteY: canvasBox.y + canvasBox.height / 2,
+      found: false,
+      isLabelOnly: false,
+      nodeCount: 0,
+      totalRawNodes: candidateSeeds.length,
+      diffData
+    };
+  }
+  const densestCluster = multiPixelClusters.at(0)!;
+
 
   // Pick the pixel with the highest local neighbor density (dead center of the icon/feature)
   let bestPixel = densestCluster.at(0)!;

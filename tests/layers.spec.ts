@@ -173,7 +173,7 @@ test.describe('API-Driven Tests', () => {
     borehole?: { state: string; name: string; scalar: string }
   ) {
     const startDate: Date = new Date();
-    test.setTimeout(180000);
+    test.setTimeout(240_000); // 4 minutes per test (default is 30 seconds)
 
     await page.goto(portalUrl);
     await expect(page).toHaveTitle(/AuScope Discovery Portal/);
@@ -893,6 +893,23 @@ async function checkForFeatures(page: Page, imgBuffer0: Buffer<ArrayBufferLike>,
           await page.keyboard.press('Escape');
         }
         await page.waitForTimeout(500);
+      }
+
+      if (yoloPick && clickAttempt === 1) {
+        console.log(`[YOLO11n] Attempt 1 missed at (${targetCoords.absoluteX}, ${targetCoords.absoluteY}). Zooming into YOLO target and rescanning...`);
+        await page.mouse.move(targetCoords.absoluteX, targetCoords.absoluteY);
+        for (let z = 0; z < 2; z++) {
+          await page.mouse.wheel(0, -180);
+          await page.waitForTimeout(300);
+        }
+        await page.waitForTimeout(2000);
+        const zoomedBuf = await captureCesiumCanvas(page);
+        const zoomedYolo = await detectMapFeaturesWithYolo(zoomedBuf, canvasBox, 0.12);
+        if (zoomedYolo.length > 0) {
+          console.log(`[YOLO11n] Zoomed scan detected ${zoomedYolo.length} feature(s). Top conf: ${(zoomedYolo[0].conf * 100).toFixed(1)}%`);
+          // Replace remaining attempts with the zoomed-in detections
+          yoloDetections.splice(clickAttempt, yoloDetections.length - clickAttempt, ...zoomedYolo);
+        }
       }
 
       console.log(`[WARN] Attempt ${clickAttempt} missed feature ("no results"). Retrying another point...`);

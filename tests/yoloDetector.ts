@@ -23,6 +23,7 @@ async function getYoloSession(): Promise<ort.InferenceSession | null> {
   const modelPath = path.resolve(__dirname, '../models/auscope-yolo11n.onnx');
   if (!fs.existsSync(modelPath)) return null;
   ort.env.wasm.numThreads = 1;
+  ort.env.wasm.simd = true;
   cachedSession = await ort.InferenceSession.create(modelPath, {
     executionProviders: ['wasm']
   });
@@ -122,7 +123,7 @@ export async function detectMapFeaturesWithYolo(
     // Exclude left sidebar / top toolbar / right control strip
     const normX = cxSrc / srcW;
     const normY = cySrc / srcH;
-    if (normX < 0.14 || normX > 0.90 || normY < 0.10 || normY > 0.94) continue;
+    if (normX < 0.14 || normX > 0.90 || normY < 0.10 || normY > 0.97) continue;
 
     rawBoxes.push({
       x1: cxSrc - wSrc / 2,
